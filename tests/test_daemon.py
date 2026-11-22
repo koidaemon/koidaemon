@@ -56,17 +56,29 @@ def served(daemon):
      ("press", [[0x3B], [keys.LEFT_CTRL, 0x06]])),
     ("keyboard.down", {"key": "shift"}, ("key_down", keys.LEFT_SHIFT)),
     ("keyboard.up", {"key": "shift"}, ("key_up", keys.LEFT_SHIFT)),
+    ("keyboard.media", {"keys": ["Mute", "wake"]}, ("media_press", ["mute", "wake"])),
     ("mouse.move", {"x": 10, "y": 20}, ("mouse_move", 10, 20)),
     ("mouse.click", {"count": 2}, ("mouse_click", "left", 2, None, None)),
     ("mouse.click", {"button": "right", "x": 1, "y": 2}, ("mouse_click", "right", 1, 1, 2)),
     ("mouse.down", {}, ("mouse_down", "left")),
     ("mouse.up", {"button": "middle"}, ("mouse_up", "middle")),
+    ("mouse.click", {"button": "back"}, ("mouse_click", "back", 1, None, None)),
     ("mouse.scroll", {"notches": -3}, ("mouse_scroll", -3)),
     ("storage.eject", {}, ("storage_eject",)),
+    ("kvm.reset", {}, ("kvm_reset",)),
 ])
 def test_commands_reach_the_backend(daemon, backend, command, args, call):
     assert daemon.handle(request(command, **args)) == {"ok": True, "result": {}}
     assert backend.calls == [call]
+
+
+def test_a_button_the_mouse_lacks_is_unsupported(daemon, backend):
+    backend.mouse_buttons = ("left", "right", "middle")
+    reply = daemon.handle(request("mouse.click", button="forward"))
+    assert not reply["ok"]
+    assert reply["error"]["code"] == "unsupported"
+    assert "forward" in reply["error"]["message"]
+    assert backend.calls == []
 
 
 def test_status_adds_capabilities(daemon):
@@ -74,6 +86,7 @@ def test_status_adds_capabilities(daemon):
     assert reply["ok"]
     assert reply["result"]["online"] is True
     assert reply["result"]["capabilities"] == sorted(commands.ALL_CAPABILITIES)
+    assert reply["result"]["mouse_buttons"] == list(commands.MOUSE_BUTTONS)
 
 
 def test_snapshot_is_base64(daemon):

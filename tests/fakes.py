@@ -39,6 +39,7 @@ FAKE_PNG = make_picture(64, 48)
 
 class RecordingBackend(Backend):
     name = "fake"
+    mouse_buttons = commands.MOUSE_BUTTONS
 
     def __init__(self, target: str = "board", capabilities=commands.ALL_CAPABILITIES,
                  resource: str | None = None) -> None:
@@ -81,6 +82,12 @@ class RecordingBackend(Backend):
 
     def key_up(self, usage):
         self._record("key_up", usage)
+
+    def media_press(self, names):
+        self._record("media_press", names)
+
+    def kvm_reset(self):
+        self._record("kvm_reset")
 
     def mouse_move(self, x, y):
         self._record("mouse_move", x, y)

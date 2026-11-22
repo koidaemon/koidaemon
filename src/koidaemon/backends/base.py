@@ -111,6 +111,8 @@ class Backend:
 
     name = ""
     capabilities: frozenset = frozenset()
+    # The mouse buttons it can press, of commands.MOUSE_BUTTONS.
+    mouse_buttons: tuple = ("left", "right", "middle")
 
     def __init__(self, target: str, settings: Settings) -> None:
         self.target = target
@@ -149,6 +151,9 @@ class Backend:
     def key_up(self, usage: int) -> None:
         raise Unsupported("%s has no keyboard" % self.name)
 
+    def media_press(self, names: list[str]) -> None:
+        raise Unsupported("%s cannot press media keys" % self.name)
+
     def mouse_move(self, x: int, y: int) -> None:
         raise Unsupported("%s has no mouse" % self.name)
 
@@ -163,6 +168,9 @@ class Backend:
 
     def mouse_scroll(self, notches: int) -> None:
         raise Unsupported("%s has no mouse" % self.name)
+
+    def kvm_reset(self) -> None:
+        raise Unsupported("%s cannot be reset" % self.name)
 
     def storage_insert(self, image: DiskImage, mode: str, writable: bool) -> dict:
         """Present an image: a koidaemon.uploads.DiskImage, whose contents

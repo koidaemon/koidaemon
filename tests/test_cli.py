@@ -60,6 +60,7 @@ def koictl(socket_path, *argv, target="board"):
      ("press", [[0x3B], [keys.LEFT_CTRL, keys.LEFT_ALT, 0x4C]])),
     (["keyboard", "down", "shift"], ("key_down", keys.LEFT_SHIFT)),
     (["keyboard", "up", "shift"], ("key_up", keys.LEFT_SHIFT)),
+    (["keyboard", "media", "volumeup", "power"], ("media_press", ["volumeup", "power"])),
     (["mouse", "move", "640", "400"], ("mouse_move", 640, 400)),
     (["mouse", "click"], ("mouse_click", "left", 1, None, None)),
     (["mouse", "click", "--button", "right", "--count", "2", "--at", "5", "6"],
@@ -68,6 +69,7 @@ def koictl(socket_path, *argv, target="board"):
     (["mouse", "up"], ("mouse_up", "left")),
     (["mouse", "scroll", "-3"], ("mouse_scroll", -3)),
     (["storage", "eject"], ("storage_eject",)),
+    (["kvm", "reset"], ("kvm_reset",)),
 ])
 def test_commands(socket_path, backend, argv, call):
     assert koictl(socket_path, *argv) == 0
