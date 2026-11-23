@@ -90,10 +90,10 @@ No target and no arguments. Returns the targets koid knows:
 ### status
 
 Whether the target is reachable and powered, its video if the KVM knows
-it, and its capabilities:
+it, its capabilities and, with `mouse`, the mouse buttons it has:
 
 ```json
-{"online": true, "video": {"width": 1920, "height": 1080}, "capabilities": ["keyboard", "mouse", "snapshot", "storage.cdrom", "storage.stick"]}
+{"online": true, "video": {"width": 1920, "height": 1080}, "capabilities": ["keyboard", "mouse", "snapshot", "storage.cdrom", "storage.stick"], "mouse_buttons": ["left", "right", "middle"]}
 ```
 
 `video` is null when there is no signal or the KVM cannot tell without
@@ -147,6 +147,30 @@ Needs `keyboard`.
 |---|---|---|
 | `key` | string | one key |
 
+### keyboard.media
+
+Needs `keyboard.media`.
+
+| Argument | Type | |
+|---|---|---|
+| `keys` | list of strings | media or system keys, pressed and released one after the other |
+
+These keys are not on a keyboard's key page, so they cannot be combined
+with other keys or held down. The names, matched case-insensitively:
+
+- media: `volumeup`, `volumedown`, `mute`, `playpause`, `nexttrack`,
+  `previoustrack`, `stopmedia`, `eject`, `mediaplayer`, `record`,
+  `rewind`
+- browser and applications: `email`, `websearch`, `webfavourites`,
+  `webhome`, `webback`, `webforward`, `webstop`, `webrefresh`,
+  `explorer`, `calculator`, `screensaver`, `mycomputer`, `minimise`
+- system: `power` (the target's power button, as its operating system
+  sees it), `sleep` and `wake`
+
+A backend may have only some of them (the linkr backend has `volumeup`,
+`volumedown`, `mute` and `power`), and refuses a request with any it
+lacks as `unsupported`, before pressing any.
+
 ### mouse.move
 
 Needs `mouse`.
@@ -161,7 +185,7 @@ Needs `mouse`.
 
 | Argument | Type | |
 |---|---|---|
-| `button` | `left`, `right` or `middle` | optional; default `left` |
+| `button` | `left`, `right`, `middle`, `back` or `forward` | optional; default `left`; only those in the status's `mouse_buttons` |
 | `count` | 1 to 10 | optional; default 1, 2 for a double click |
 | `x`, `y` | whole numbers | optional, together: move here first |
 
@@ -171,7 +195,7 @@ Needs `mouse`.
 
 | Argument | Type | |
 |---|---|---|
-| `button` | `left`, `right` or `middle` | optional; default `left` |
+| `button` | `left`, `right`, `middle`, `back` or `forward` | optional; default `left`; only those in the status's `mouse_buttons` |
 
 ### mouse.scroll
 
@@ -210,3 +234,10 @@ Needs `storage.stick` or `storage.cdrom`:
 ```json
 {"inserted": true, "image": "koid-0123456789ab-installer.iso", "mode": "cdrom", "writable": false}
 ```
+
+### kvm.reset
+
+Needs `kvm.reset`. Resets the KVM device itself, not the target, and
+returns once it answers again. Anything held with `keyboard.down` or
+`mouse.down` is let go. Use it when the KVM has stopped answering or
+the target has lost its keyboard and mouse.

@@ -22,7 +22,8 @@ import threading
 
 from koidaemon import __version__, config
 from koidaemon.client import Client
-from koidaemon.commands import SNAPSHOT_FORMATS
+from koidaemon.commands import MOUSE_BUTTONS, SNAPSHOT_FORMATS
+from koidaemon.keys import MEDIA_KEYS
 from koidaemon.daemon import Daemon
 from koidaemon.errors import ConfigError, KoiError, Unsupported
 from koidaemon.httpapi import HTTPApi
@@ -173,6 +174,9 @@ def _koictl_parser() -> argparse.ArgumentParser:
     for action in ("down", "up"):
         held = keyboard_actions.add_parser(action, help="hold or release a key")
         held.add_argument("key")
+    media = keyboard_actions.add_parser("media", help="press media or system keys in turn")
+    media.add_argument("keys", nargs="+", choices=MEDIA_KEYS, metavar="KEY",
+                       help="one of: %s" % ", ".join(MEDIA_KEYS))
 
     mouse = commands.add_parser("mouse", help="move, click and scroll (screen pixels)")
     mouse_actions = mouse.add_subparsers(dest="action", required=True)
@@ -180,12 +184,12 @@ def _koictl_parser() -> argparse.ArgumentParser:
     move.add_argument("x", type=int)
     move.add_argument("y", type=int)
     click = mouse_actions.add_parser("click", help="click a button")
-    click.add_argument("--button", choices=("left", "right", "middle"), default="left")
+    click.add_argument("--button", choices=MOUSE_BUTTONS, default="left")
     click.add_argument("--count", type=int, default=1, help="2 for a double click")
     click.add_argument("--at", nargs=2, type=int, metavar=("X", "Y"), help="move here first")
     for action in ("down", "up"):
         button = mouse_actions.add_parser(action, help="hold or release a button")
-        button.add_argument("--button", choices=("left", "right", "middle"), default="left")
+        button.add_argument("--button", choices=MOUSE_BUTTONS, default="left")
     scroll = mouse_actions.add_parser("scroll", help="turn the wheel")
     scroll.add_argument("notches", type=int, help="positive scrolls up, negative down")
 
@@ -200,6 +204,10 @@ def _koictl_parser() -> argparse.ArgumentParser:
                              "this machine's files (by default koid opens the file itself)")
     storage_actions.add_parser("eject", help="disconnect the drive")
     storage_actions.add_parser("status", help="what the drive is presenting")
+
+    kvm = commands.add_parser("kvm", help="the KVM device itself")
+    kvm_actions = kvm.add_subparsers(dest="action", required=True)
+    kvm_actions.add_parser("reset", help="reset the KVM device, not the target")
     return parser
 
 
@@ -216,6 +224,8 @@ def _request(args: argparse.Namespace) -> tuple[str, dict]:
         return name, {"keys": args.keys}
     if name in ("keyboard.down", "keyboard.up"):
         return name, {"key": args.key}
+    if name == "keyboard.media":
+        return name, {"keys": args.keys}
 
     if name == "mouse.move":
         return name, {"x": args.x, "y": args.y}

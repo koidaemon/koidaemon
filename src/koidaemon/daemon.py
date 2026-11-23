@@ -108,6 +108,9 @@ class Daemon:
         needed = commands.required_capability(name, args)
         if not commands.has_capability(backend.capabilities, needed):
             raise Unsupported("%s (%s) cannot do %s" % (target, backend.name, name))
+        if args.get("button") is not None and args["button"] not in backend.mouse_buttons:
+            raise Unsupported("%s (%s) has no %s mouse button"
+                              % (target, backend.name, args["button"]))
 
         LOG.info("%s: %s", target, name)
         with self._locks[backend.resource]:
@@ -124,6 +127,8 @@ class Daemon:
         if name == "status":
             status = backend.status()
             status["capabilities"] = sorted(backend.capabilities)
+            if commands.MOUSE in backend.capabilities:
+                status["mouse_buttons"] = list(backend.mouse_buttons)
             return status
         if name == "snapshot":
             snapshot = images.convert(backend.snapshot(), args["format"])
@@ -142,6 +147,8 @@ class Daemon:
             backend.key_down(args["usage"])
         elif name == "keyboard.up":
             backend.key_up(args["usage"])
+        elif name == "keyboard.media":
+            backend.media_press(args["keys"])
         elif name == "mouse.move":
             backend.mouse_move(args["x"], args["y"])
         elif name == "mouse.click":
@@ -158,6 +165,8 @@ class Daemon:
             backend.storage_eject()
         elif name == "storage.status":
             return backend.storage_status()
+        elif name == "kvm.reset":
+            backend.kvm_reset()
         else:
             # commands.validate() only lets known commands through.
             raise InvalidRequest("unknown command %r" % name)
