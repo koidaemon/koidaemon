@@ -298,7 +298,7 @@ class PiKVMBackend(Backend):
     def _remember_screen(self, source: dict | None) -> tuple[int, int] | None:
         """The screen size from a video source that has a signal, if it
         says one, remembered for placing the pointer."""
-        if source is None or not source.get("online"):
+        if not _has_signal(source):
             return None
         resolution = source.get("resolution") or {}
         width = resolution.get("width")
@@ -338,7 +338,7 @@ class PiKVMBackend(Backend):
         stopped this watches through kvmd's WebSocket until the block ends.
         """
         source = self._source()
-        if source is not None and source.get("online"):
+        if _has_signal(source):
             yield source
             return
 
@@ -374,7 +374,7 @@ class PiKVMBackend(Backend):
         deadline = time.monotonic() + VIDEO_WAIT
         while True:
             source = self._source()
-            if source is not None and source.get("online"):
+            if _has_signal(source):
                 return source
             if time.monotonic() >= deadline:
                 raise BackendError("no video signal from the target")
@@ -395,9 +395,9 @@ class PiKVMBackend(Backend):
         while True:
             try:
                 return self._call("GET", "streamer/snapshot", {"allow_offline": "0"})
-            except _Unavailable:
+            except _Unavailable as error:
                 if time.monotonic() >= deadline:
-                    raise
+                    raise BackendError("no video signal from the target") from error
             time.sleep(VIDEO_POLL_INTERVAL)
 
     def _screen_size(self) -> tuple[int, int]:
@@ -601,6 +601,13 @@ class PiKVMBackend(Backend):
             "mode": "cdrom" if drive.get("cdrom") else "stick",
             "writable": bool(drive.get("rw")),
         }
+
+
+def _has_signal(source: dict | None) -> bool:
+    """Whether a video source has a signal.  A GL.iNet KVM's says it is
+    online with no signal, and its real_resolution says "no_signal"."""
+    return (source is not None and bool(source.get("online"))
+            and source.get("real_resolution") != "no_signal")
 
 
 def _remember(held: list[str], name: str) -> None:

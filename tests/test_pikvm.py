@@ -197,7 +197,7 @@ def test_snapshot_without_a_signal(kvmd, backend):
 
 def test_snapshot_never_ready(kvmd, backend):
     kvmd.unready_snapshots = 1000
-    with pytest.raises(BackendError, match="Service Unavailable"):
+    with pytest.raises(BackendError, match="no video signal"):
         backend.snapshot()
 
 
@@ -736,3 +736,12 @@ def test_release_lets_go_of_everything(backend, kvmd, image):
 def test_release_with_nothing_held_asks_nothing(backend, kvmd):
     backend.release()
     assert kvmd.requests == []
+
+
+def test_a_gl_kvm_without_a_signal(kvmd, backend):
+    kvmd.gl_no_signal = True
+    kvmd.signal = None
+    kvmd.stream_forever = True
+    assert backend.status()["video"] is None
+    with pytest.raises(BackendError, match="no video signal"):
+        backend.snapshot()

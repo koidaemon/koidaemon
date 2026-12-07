@@ -95,6 +95,9 @@ class FakeKVMD:
         self._lagging = 0
         self._previous_port: str | None = None
 
+        # Report no signal as a GL.iNet KVM does.
+        self.gl_no_signal = False
+
         # Misbehaviour, for testing how the backend copes.
         self.answer_everything_with: tuple[int, bytes] | None = None
         self.ignore_connect = False
@@ -234,6 +237,9 @@ class FakeKVMD:
         width, height = self.signal or (640, 480)
         source = {"online": self.signal is not None,
                   "resolution": {"width": width, "height": height}}
+        if self.gl_no_signal and self.signal is None:
+            # A GL.iNet KVM says its source is online, with no signal.
+            source.update(online=True, real_resolution="no_signal")
         self._ok(handler, {"streamer": {"source": source}})
 
     def _route_streamer_snapshot(self, handler, request) -> None:
