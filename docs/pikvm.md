@@ -17,7 +17,7 @@ checked from the board as a stick and from the PiKVM as a CD. kvmd 4.10
 ## Configuration
 
 ```toml
-[targets.board-b]
+[targets.pikvm-a]
 backend = "pikvm"
 url = "https://192.0.2.20"
 user = "admin"                       # optional; default admin
@@ -39,7 +39,7 @@ one, serves a target per port. Give each target the same `url` and its
 `port` as kvmd names it, unit and channel (the first port is `"1.1"`):
 
 ```toml
-[targets.board-c]
+[targets.pikvm-switch-a]
 backend = "pikvm"
 url = "https://192.0.2.30"
 password_file = "/run/secrets/switch"

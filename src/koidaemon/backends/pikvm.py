@@ -10,7 +10,7 @@ a PiKVM V4 Mini running kvmd 4.61.
 
 Configuration:
 
-    [targets.board-b]
+    [targets.pikvm-a]
     backend = "pikvm"
     url = "https://pikvm-07.lab"
     user = "admin"                      # optional; default admin

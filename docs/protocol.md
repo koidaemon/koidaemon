@@ -123,7 +123,7 @@ For a target that shares its KVM, `kvm` says who holds it, for how many
 seconds, and how many commands are waiting:
 
 ```json
-{"kvm": {"held_by": "board-c", "held_for": 312, "waiting": 1}}
+{"kvm": {"held_by": "pikvm-switch-b", "held_for": 312, "waiting": 1}}
 ```
 
 ### release

@@ -161,5 +161,5 @@ def test_example_configuration_is_valid(tmp_path):
     text = text.replace("/run/secrets/switch", str(tmp_path / "pikvm.secret"))
     text = text.replace('ca_file = "pikvm-b.pem"', "")
     loaded = config.load(write_config(tmp_path, text))
-    assert sorted(loaded.targets) == ["board-a", "board-b", "board-c", "board-d"]
-    assert loaded.targets["board-c"].resource == loaded.targets["board-d"].resource
+    assert sorted(loaded.targets) == ["pikvm-a", "pikvm-switch-a", "pikvm-switch-b", "raritan-legacy-a"]
+    assert loaded.targets["pikvm-switch-a"].resource == loaded.targets["pikvm-switch-b"].resource

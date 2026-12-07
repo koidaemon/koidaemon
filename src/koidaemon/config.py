@@ -17,7 +17,7 @@ per machine:
     [http]                                  # optional; see httpapi.py
     enabled = false                         # default
 
-    [targets.board-a]
+    [targets.raritan-legacy-a]
     backend = "raritan-legacy"
     ...
 

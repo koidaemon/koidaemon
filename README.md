@@ -55,13 +55,13 @@ socket = "/run/koidaemon/koid.sock"    # default
 socket_mode = "0660"                   # default
 socket_group = "koid"                  # optional: who may use koid
 
-[targets.board-a]
+[targets.raritan-legacy-a]
 backend = "raritan-legacy"
 host = "192.0.2.10"
 port = 1
 password_file = "/run/secrets/raritan"
 
-[targets.board-b]
+[targets.pikvm-a]
 backend = "pikvm"
 url = "https://192.0.2.20"
 password_file = "/run/secrets/pikvm-b"
@@ -89,7 +89,7 @@ so `socket_mode` and `socket_group` decide who that is.
 ## Use
 
 ```sh
-export KOI_TARGET=board-a
+export KOI_TARGET=pikvm-a
 
 koictl targets
 koictl status
@@ -160,9 +160,9 @@ KVM is touched.
 from koidaemon.client import Client
 
 koi = Client()
-koi.call("keyboard.type", "board-a", text="root\n")
-koi.call("keyboard.press", "board-a", keys=["ctrl+alt+delete"])
-snapshot = koi.snapshot("board-a")
+koi.call("keyboard.type", "pikvm-a", text="root\n")
+koi.call("keyboard.press", "pikvm-a", keys=["ctrl+alt+delete"])
+snapshot = koi.snapshot("pikvm-a")
 ```
 
 ## HTTP API

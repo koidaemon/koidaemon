@@ -19,7 +19,7 @@ target port, and Linux on the target.
 ## Configuration
 
 ```toml
-[targets.board-a]
+[targets.raritan-legacy-a]
 backend = "raritan-legacy"
 host = "192.0.2.10"          # the switch
 port = 1                     # numbered from 1, as on the switch
