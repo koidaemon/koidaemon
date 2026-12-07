@@ -133,7 +133,10 @@ def image_name(file_name: str, digest: str) -> str:
 
 class PiKVMBackend(Backend):
     name = "pikvm"
-    capabilities = frozenset(commands.ALL_CAPABILITIES)
+    # Listed, not ALL_CAPABILITIES, so that a new capability is not claimed
+    # before this backend has it.
+    capabilities = frozenset((commands.SNAPSHOT, commands.KEYBOARD, commands.MOUSE,
+                              commands.STORAGE_STICK, commands.STORAGE_CDROM))
 
     def __init__(self, target: str, settings: Settings) -> None:
         super().__init__(target, settings)

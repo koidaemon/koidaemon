@@ -6,6 +6,8 @@ import pathlib
 
 import pytest
 
+from koidaemon import commands
+from koidaemon.backends import BACKENDS, backend_class
 from koidaemon.backends.base import Backend, Settings
 from koidaemon.errors import ConfigError, Unsupported
 
@@ -90,3 +92,26 @@ def test_password_from_a_file(tmp_path):
 def test_leftover_settings_are_reported():
     with pytest.raises(ConfigError, match="unknown settings extra, more"):
         settings({"extra": 1, "more": 2}).finish()
+
+
+# What a backend must implement for each capability it claims.
+CAPABILITY_METHODS = {
+    "snapshot": ("snapshot",),
+    "keyboard": ("type_text", "press", "key_down", "key_up"),
+    "mouse": ("mouse_move", "mouse_click", "mouse_down", "mouse_up", "mouse_scroll"),
+    "storage.stick": ("storage_insert", "storage_eject", "storage_status"),
+    "storage.cdrom": ("storage_insert", "storage_eject", "storage_status"),
+}
+
+
+def test_every_capability_says_what_it_needs():
+    assert set(CAPABILITY_METHODS) == set(commands.ALL_CAPABILITIES)
+
+
+@pytest.mark.parametrize("name", sorted(BACKENDS))
+def test_backends_implement_what_they_claim(name):
+    cls = backend_class(name)
+    for capability in cls.capabilities:
+        for method in CAPABILITY_METHODS[capability]:
+            assert getattr(cls, method) is not getattr(Backend, method), \
+                "%s claims %s but does not implement %s" % (name, capability, method)
