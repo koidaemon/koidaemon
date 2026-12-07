@@ -11,6 +11,8 @@ per machine:
     socket = "/run/koidaemon/koid.sock"     # default
     socket_mode = "0660"                    # default
     socket_group = "koid"                   # optional
+    queue_timeout = 600                     # default; seconds a command waits for its KVM
+    hold_timeout = 7200                     # default; seconds before a hold others wait on ends
 
     [http]                                  # optional; see httpapi.py
     enabled = false                         # default
@@ -32,6 +34,7 @@ from dataclasses import dataclass, field
 
 from koidaemon.backends import backend_class
 from koidaemon.backends.base import Backend, Settings
+from koidaemon.daemon import DEFAULT_HOLD_TIMEOUT, DEFAULT_QUEUE_TIMEOUT
 from koidaemon.errors import ConfigError
 
 DEFAULT_CONFIG = pathlib.Path("/etc/koidaemon/koid.toml")
@@ -56,6 +59,8 @@ class Config:
     socket: pathlib.Path = DEFAULT_SOCKET
     socket_mode: int = DEFAULT_SOCKET_MODE
     socket_group: str | None = None
+    queue_timeout: float = DEFAULT_QUEUE_TIMEOUT
+    hold_timeout: float = DEFAULT_HOLD_TIMEOUT
     http: HTTPConfig = field(default_factory=HTTPConfig)
     targets: dict[str, Backend] = field(default_factory=dict)
 
@@ -67,6 +72,12 @@ def _socket_mode(value) -> int:
     return int(value, 8)
 
 
+def _seconds(key: str, value) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        raise ConfigError("[daemon]: %s must be a number of seconds more than 0" % key)
+    return float(value)
+
+
 def _daemon_settings(config: Config, table: dict, config_dir: pathlib.Path) -> None:
     table = dict(table)
     if "socket" in table:
@@ -75,6 +86,9 @@ def _daemon_settings(config: Config, table: dict, config_dir: pathlib.Path) -> N
         config.socket_mode = _socket_mode(table.pop("socket_mode"))
     if "socket_group" in table:
         config.socket_group = str(table.pop("socket_group"))
+    for key in ("queue_timeout", "hold_timeout"):
+        if key in table:
+            setattr(config, key, _seconds(key, table.pop(key)))
     if table:
         raise ConfigError("[daemon]: unknown settings %s" % ", ".join(sorted(table)))
 

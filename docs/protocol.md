@@ -74,7 +74,25 @@ The HTTP status follows the reply: 200 for a result, and for errors 400
 
 Commands for one KVM device run one at a time, in the order they arrive;
 commands for different devices run in parallel. Several targets can share
-a device (all ports of a Raritan switch do).
+a device (all ports of a Raritan switch or a PiKVM Switch do).
+
+### Sharing a KVM
+
+On a switch, the keyboard, mouse, video and USB storage go to one port at
+a time. A target holds its KVM while it has keys or mouse buttons held
+down, or an image inserted, because changing port would take them away
+from it. While it does, only its own commands run on that KVM; the other
+targets' commands wait, in turn, until it lets go: `keyboard.up`,
+`mouse.up`, `storage.eject` or `release`.
+
+A command that waits longer than `queue_timeout` (in the `[daemon]` table;
+600 seconds by default) fails as `busy`, saying who holds the KVM. A hold
+that has lasted longer than `hold_timeout` (7200 seconds by default) is
+ended, as `release` would, when another target needs the KVM: whoever held
+it is assumed to have gone. A client that is finished with a target, such
+as a LAVA job ending, should send `release`.
+
+`status` waits for neither: it never changes port.
 
 Arguments marked optional can be left out. Positions are screen pixels
 from the top-left corner, and key names are as described in the README.
@@ -98,7 +116,21 @@ it, and its capabilities:
 
 `video` is null when there is no signal or the KVM cannot tell without
 connecting. Backends may add fields of their own (raritan-legacy adds
-`port_name`).
+`port_name`; pikvm on a switch adds `port`, and `active` for whether the
+switch is on it, giving no video when not).
+
+For a target that shares its KVM, `kvm` says who holds it, for how many
+seconds, and how many commands are waiting:
+
+```json
+{"kvm": {"held_by": "board-c", "held_for": 312, "waiting": 1}}
+```
+
+### release
+
+No arguments. Lets go of what holds the KVM: releases keys and mouse
+buttons held down, and ejects an image the target inserted. Returns at
+once if the target holds nothing.
 
 ### snapshot
 

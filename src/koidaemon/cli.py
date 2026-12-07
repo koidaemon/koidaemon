@@ -79,7 +79,7 @@ def koid_main(argv: list[str] | None = None) -> int:
             print("%s: %s" % (name, backend.name))
         return 0
 
-    daemon = Daemon(settings.targets)
+    daemon = Daemon(settings.targets, settings.queue_timeout, settings.hold_timeout)
     try:
         daemon.listen(args.socket or settings.socket, settings.socket_mode,
                       settings.socket_group)
@@ -157,6 +157,8 @@ def _koictl_parser() -> argparse.ArgumentParser:
 
     commands.add_parser("targets", help="list the targets koid knows")
     commands.add_parser("status", help="whether the target is reachable, and what it can do")
+    commands.add_parser("release", help="let go of held keys and buttons and eject storage, "
+                                        "so that other targets on the KVM can use it")
     snapshot = commands.add_parser("snapshot", help="save a picture of the screen")
     snapshot.add_argument("output", help='file to write, or "-" for standard output')
     snapshot.add_argument("--format", choices=SNAPSHOT_FORMATS,
@@ -205,7 +207,7 @@ def _koictl_parser() -> argparse.ArgumentParser:
 
 def _request(args: argparse.Namespace) -> tuple[str, dict]:
     """The daemon command and arguments for parsed koictl arguments."""
-    if args.command in ("targets", "status", "snapshot"):
+    if args.command in ("targets", "status", "release", "snapshot"):
         return args.command, {}
     name = "%s.%s" % (args.command, args.action)
 

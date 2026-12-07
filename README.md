@@ -127,6 +127,7 @@ the details.
 | Command | Does |
 |---|---|
 | `status` | whether the target is reachable, its video, and what it can do |
+| `release` | let go of held keys and buttons and eject storage, so other targets on the KVM can use it |
 | `snapshot` | a picture of the screen, PNG unless asked for JPEG or the KVM's own format |
 | `keyboard.type` | type text |
 | `keyboard.press` | press and release keys or combinations, in order |

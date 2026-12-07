@@ -12,6 +12,11 @@ The daemon serialises calls per resource: one KVM device, which may serve
 several targets (a Raritan switch has many ports, but only one can be used
 at a time).  Two calls with the same resource never run at once.
 
+A target that keeps something on its KVM between calls, such as a key held
+down or a USB stick its machine is booting from, holds the KVM: while
+holding is true the daemon only runs that target's calls on the resource,
+and the other targets' calls wait.  release() lets go of it all.
+
 Methods for capabilities a backend lacks are never called; the defaults
 here raise Unsupported in case they are.
 """
@@ -129,6 +134,22 @@ class Backend:
 
     def close(self) -> None:
         """Release anything held between calls."""
+
+    def select(self) -> None:
+        """Make the KVM serve this target, before any call but status.
+
+        A switch backend changes to the target's port here.
+        """
+
+    @property
+    def holding(self) -> bool:
+        """Whether the target keeps something on the KVM between calls, so
+        that the KVM cannot serve another target meanwhile."""
+        return False
+
+    def release(self) -> None:
+        """Let go of what holding covers: keys and buttons held down, and
+        an inserted image."""
 
     # Every backend answers status.
     def status(self) -> dict:

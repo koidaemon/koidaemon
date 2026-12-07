@@ -4,6 +4,13 @@
 
 """The daemon: one Unix socket, many clients, one queue per KVM device.
 
+Several targets can share a KVM device, such as the ports of a switch.  Its
+commands run one at a time, in the order they arrive.  A target that holds
+the device (see Backend.holding) keeps it: the other targets' commands wait
+until it lets go, or fail as busy after queue_timeout.  A hold older than
+hold_timeout is taken away when another target is waiting, in case whoever
+held it has gone.
+
 The protocol is a JSON object per line in each direction.  A request:
 
     {"command": "keyboard.type", "target": "board-a", "args": {"text": "root\\n"}}
@@ -33,10 +40,12 @@ import pathlib
 import socket
 import socketserver
 import threading
+import time
+from contextlib import contextmanager
 
 from koidaemon import commands, images
 from koidaemon.backends.base import Backend
-from koidaemon.errors import InvalidRequest, KoiError, UnknownTarget, Unsupported
+from koidaemon.errors import Busy, InvalidRequest, KoiError, UnknownTarget, Unsupported
 from koidaemon.uploads import LocalImage, PushedImage, SendImage
 
 LOG = logging.getLogger(__name__)
@@ -49,18 +58,144 @@ MAX_REQUEST = 64 * 1024
 # it.  The KVM stays locked while an image arrives.
 UPLOAD_IDLE_TIMEOUT = 60.0
 
+# How long a command waits for its KVM device, and how long a target may
+# hold the device while another is waiting.
+DEFAULT_QUEUE_TIMEOUT = 600.0
+DEFAULT_HOLD_TIMEOUT = 7200.0
+
+# Commands that do not need the device to serve their target: they neither
+# wait for a holder nor switch ports.
+UNSELECTED = ("status",)
+
 
 def _ask_for_another_request(size: int):
     raise SendImage(size)
 
 
+class _Device:
+    """One KVM device's queue: one command at a time, and while a target
+    holds the device, only that target's commands."""
+
+    def __init__(self, resource: str, queue_timeout: float, hold_timeout: float) -> None:
+        self.resource = resource
+        self.queue_timeout = queue_timeout
+        self.hold_timeout = hold_timeout
+        self._condition = threading.Condition()
+        self._busy = False
+        self._holder: Backend | None = None
+        self._held_since = 0.0
+        self._waiting = 0
+
+    def state(self) -> dict:
+        with self._condition:
+            holder = self._holder
+            return {
+                "held_by": holder.target if holder else None,
+                "held_for": round(time.monotonic() - self._held_since) if holder else None,
+                "waiting": self._waiting,
+            }
+
+    def _may_run(self, backend: Backend, selects: bool) -> bool:
+        if self._busy:
+            return False
+        return not selects or self._holder is None or self._holder is backend
+
+    def _expired(self, backend: Backend) -> Backend | None:
+        """The holder, if its hold has run out and backend wants the device."""
+        holder = self._holder
+        if (not self._busy and holder is not None and holder is not backend
+                and time.monotonic() - self._held_since >= self.hold_timeout):
+            return holder
+        return None
+
+    @contextmanager
+    def turn(self, backend: Backend, selects: bool = True):
+        """Wait for backend's turn on the device, and keep it for the block.
+
+        With selects false (status), only another command running is waited
+        for, not another target's hold.
+        """
+        deadline = time.monotonic() + self.queue_timeout
+        expired = None
+        with self._condition:
+            self._waiting += 1
+            try:
+                while not self._may_run(backend, selects):
+                    expired = selects and self._expired(backend)
+                    if expired:
+                        break
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise Busy(self._why_busy(backend))
+                    if selects and self._holder is not None and self._holder is not backend:
+                        # Wake when the hold runs out, too.
+                        ends = self._held_since + self.hold_timeout - time.monotonic()
+                        remaining = min(remaining, max(ends, 0.01))
+                    self._condition.wait(remaining)
+                self._busy = True
+            finally:
+                self._waiting -= 1
+
+        try:
+            if expired:
+                self._take_away(expired)
+            yield
+        finally:
+            with self._condition:
+                self._update_holder(backend)
+                self._busy = False
+                self._condition.notify_all()
+
+    def _why_busy(self, backend: Backend) -> str:
+        if self._holder is not None and self._holder is not backend:
+            return ("%s: the KVM is held by %s (for %d s); gave up after waiting %d s"
+                    % (backend.target, self._holder.target,
+                       time.monotonic() - self._held_since, self.queue_timeout))
+        return "%s: the KVM was busy for %d s" % (backend.target, self.queue_timeout)
+
+    def _take_away(self, holder: Backend) -> None:
+        LOG.warning("%s: held the KVM for over %d s while others waited; releasing it",
+                    holder.target, self.hold_timeout)
+        try:
+            holder.select()
+            holder.release()
+        except KoiError as error:
+            LOG.warning("%s: could not release it: %s", holder.target, error)
+        with self._condition:
+            if self._holder is holder:
+                self._holder = None
+
+    def _update_holder(self, backend: Backend) -> None:
+        try:
+            holding = backend.holding
+        except Exception:
+            LOG.exception("%s: cannot tell whether it holds the KVM", backend.target)
+            holding = False
+        if holding and self._holder is not backend:
+            if self._holder is not None:
+                # Only possible if a command ran without selecting.
+                LOG.warning("%s: took the KVM from %s", backend.target, self._holder.target)
+            LOG.info("%s: holds the KVM", backend.target)
+            self._holder = backend
+            self._held_since = time.monotonic()
+        elif not holding and self._holder is backend:
+            LOG.info("%s: let go of the KVM", backend.target)
+            self._holder = None
+
+
 class Daemon:
     """Runs commands on targets.  handle() works without a socket."""
 
-    def __init__(self, targets: dict[str, Backend]) -> None:
+    def __init__(self, targets: dict[str, Backend],
+                 queue_timeout: float = DEFAULT_QUEUE_TIMEOUT,
+                 hold_timeout: float = DEFAULT_HOLD_TIMEOUT) -> None:
         self.targets = targets
-        # One lock per KVM device, so its commands never overlap.
-        self._locks = {backend.resource: threading.Lock() for backend in targets.values()}
+        # One queue per KVM device, so its commands never overlap.
+        self._devices = {}
+        for backend in targets.values():
+            if backend.resource not in self._devices:
+                self._devices[backend.resource] = _Device(backend.resource, queue_timeout,
+                                                          hold_timeout)
         self._server: socketserver.UnixStreamServer | None = None
         self._serving = threading.Event()
 
@@ -110,8 +245,23 @@ class Daemon:
             raise Unsupported("%s (%s) cannot do %s" % (target, backend.name, name))
 
         LOG.info("%s: %s", target, name)
-        with self._locks[backend.resource]:
-            return self._dispatch(backend, name, args, receive)
+        device = self._devices[backend.resource]
+        if name == "release" and not backend.holding:
+            # Nothing to let go of: no need to wait for the device.
+            return {}
+        selects = name not in UNSELECTED
+        with device.turn(backend, selects):
+            if selects:
+                backend.select()
+            result = self._dispatch(backend, name, args, receive)
+        if name == "status" and len(self._sharing(backend)) > 1:
+            result["kvm"] = device.state()
+        return result
+
+    def _sharing(self, backend: Backend) -> list[str]:
+        """The targets on backend's KVM device."""
+        return [name for name, other in self.targets.items()
+                if other.resource == backend.resource]
 
     def _list_targets(self) -> dict:
         targets = {}
@@ -125,6 +275,9 @@ class Daemon:
             status = backend.status()
             status["capabilities"] = sorted(backend.capabilities)
             return status
+        if name == "release":
+            backend.release()
+            return {}
         if name == "snapshot":
             snapshot = images.convert(backend.snapshot(), args["format"])
             return {

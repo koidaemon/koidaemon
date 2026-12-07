@@ -62,11 +62,15 @@ def test_daemon_settings(tmp_path):
     socket = "/tmp/koid-test.sock"
     socket_mode = "0600"
     socket_group = "koid"
+    queue_timeout = 30
+    hold_timeout = 1.5
     """ + RARITAN
     loaded = config.load(write_config(tmp_path, text))
     assert loaded.socket == pathlib.Path("/tmp/koid-test.sock")
     assert loaded.socket_mode == 0o600
     assert loaded.socket_group == "koid"
+    assert loaded.queue_timeout == 30.0
+    assert loaded.hold_timeout == 1.5
 
 
 def test_relative_socket_path(tmp_path):
@@ -82,6 +86,8 @@ def test_relative_socket_path(tmp_path):
     ("[daemon]\nsocket_mode = 660\n" + RARITAN, "octal digits in quotes"),
     ("[daemon]\nport = 1\n" + RARITAN, r"\[daemon\]: unknown settings port"),
     ("[extras]\n" + RARITAN, "unknown sections extras"),
+    ("[daemon]\nqueue_timeout = 0\n" + RARITAN, "queue_timeout must be a number of seconds"),
+    ("[daemon]\nhold_timeout = '1h'\n" + RARITAN, "hold_timeout must be a number of seconds"),
     ("[daemon]\n", "defines no targets"),
     ("[targets.a]\nhost = 'x'\n", "needs a backend"),
     ("[targets]\na = 1\n", "targets.a must be a table"),

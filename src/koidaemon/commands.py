@@ -68,6 +68,8 @@ _BUTTON = Argument("button", str, "mouse button", default="left", choices=MOUSE_
 
 COMMANDS = {command.name: command for command in (
     Command("status", "whether the target is reachable, and what it can do", None),
+    Command("release", "let go of held keys and buttons and eject storage, so that other "
+                       "targets on the KVM can use it", None),
     Command("snapshot", "a picture of the target's screen", SNAPSHOT, (
         Argument("format", str, "png, jpeg, or native for whatever the KVM sends",
                  default="png", choices=SNAPSHOT_FORMATS),

@@ -117,6 +117,7 @@ def test_results_are_printed_as_json(socket_path, capsys):
 
 def test_commands_without_a_result_print_nothing(socket_path, capsys):
     assert koictl(socket_path, "keyboard", "type", "x") == 0
+    assert koictl(socket_path, "release") == 0
     assert capsys.readouterr().out == ""
 
 

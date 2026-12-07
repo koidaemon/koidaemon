@@ -425,3 +425,176 @@ def test_the_rest_of_an_image_is_read_when_the_backend_fails():
         daemon.close()
     assert reply["error"]["message"] == "the KVM is full"
     assert after["ok"] is True
+
+
+# ----------------------------------------------------------------------
+# Targets sharing a KVM: holding it, and waiting for it
+# ----------------------------------------------------------------------
+
+class PortBackend(RecordingBackend):
+    """A port of a shared KVM that holds it while a key is down or an
+    image is in, like the pikvm backend on a switch."""
+
+    def __init__(self, target, log):
+        super().__init__(target, resource="switch")
+        self.log = log
+        self.down = False
+        self.inserted = False
+
+    def select(self):
+        self.log.append(("select", self.target))
+
+    def type_text(self, text):
+        self.log.append(("type", self.target))
+
+    def key_down(self, usage):
+        self.down = True
+
+    def key_up(self, usage):
+        self.down = False
+
+    def storage_insert(self, image, mode, writable):
+        self.inserted = True
+        return {}
+
+    def storage_eject(self):
+        self.inserted = False
+
+    @property
+    def holding(self):
+        return self.down or self.inserted
+
+    def release(self):
+        self.log.append(("release", self.target))
+        self.down = self.inserted = False
+
+
+@pytest.fixture
+def ports():
+    log = []
+    targets = {name: PortBackend(name, log) for name in ("port-1", "port-2")}
+    return targets, log
+
+
+def in_background(daemon, req):
+    """Run a request in a thread; returns the thread and where its reply goes."""
+    replies = []
+    thread = threading.Thread(target=lambda: replies.append(daemon.handle(req)), daemon=True)
+    thread.start()
+    return thread, replies
+
+
+def test_commands_select_the_target_first(ports):
+    targets, log = ports
+    daemon = Daemon(targets)
+    daemon.handle(request("keyboard.type", "port-2", text="x"))
+    assert log == [("select", "port-2"), ("type", "port-2")]
+
+
+def test_status_does_not_select(ports):
+    targets, log = ports
+    daemon = Daemon(targets)
+    assert daemon.handle(request("status", "port-1"))["ok"]
+    assert log == []
+
+
+def test_a_holder_keeps_the_kvm_until_it_lets_go(ports):
+    targets, log = ports
+    daemon = Daemon(targets, queue_timeout=5)
+    assert daemon.handle(request("keyboard.down", "port-1", key="f2"))["ok"]
+
+    thread, replies = in_background(daemon, request("keyboard.type", "port-2", text="x"))
+    time.sleep(0.1)
+    assert replies == []
+    # The holder's own commands still run.
+    assert daemon.handle(request("keyboard.type", "port-1", text="x"))["ok"]
+    assert ("type", "port-2") not in log
+
+    assert daemon.handle(request("keyboard.up", "port-1", key="f2"))["ok"]
+    thread.join(2)
+    assert replies == [{"ok": True, "result": {}}]
+    assert log[-2:] == [("select", "port-2"), ("type", "port-2")]
+
+
+def test_waiting_too_long_is_busy(ports):
+    targets, log = ports
+    daemon = Daemon(targets, queue_timeout=0.1)
+    daemon.handle(request("keyboard.down", "port-1", key="f2"))
+    reply = daemon.handle(request("keyboard.type", "port-2", text="x"))
+    assert reply["error"]["code"] == "busy"
+    assert "held by port-1" in reply["error"]["message"]
+    assert ("type", "port-2") not in log
+
+
+def test_status_does_not_wait_for_a_holder(ports):
+    targets, log = ports
+    daemon = Daemon(targets, queue_timeout=0.1)
+    daemon.handle(request("keyboard.down", "port-1", key="f2"))
+    reply = daemon.handle(request("status", "port-2"))
+    assert reply["ok"]
+    assert reply["result"]["kvm"] == {"held_by": "port-1", "held_for": 0, "waiting": 0}
+
+
+def test_release_lets_others_in(ports):
+    targets, log = ports
+    daemon = Daemon(targets, queue_timeout=0.1)
+    daemon.handle(request("keyboard.down", "port-1", key="f2"))
+    assert daemon.handle(request("release", "port-1")) == {"ok": True, "result": {}}
+    assert ("release", "port-1") in log
+    assert daemon.handle(request("keyboard.type", "port-2", text="x"))["ok"]
+
+
+def test_release_without_a_hold_does_not_wait(ports):
+    targets, log = ports
+    daemon = Daemon(targets, queue_timeout=0.1)
+    daemon.handle(request("keyboard.down", "port-1", key="f2"))
+    assert daemon.handle(request("release", "port-2")) == {"ok": True, "result": {}}
+    assert ("release", "port-2") not in log
+
+
+def test_an_inserted_image_holds_the_kvm(ports, tmp_path):
+    targets, log = ports
+    daemon = Daemon(targets, queue_timeout=0.1)
+    image = tmp_path / "disk.img"
+    image.write_bytes(b"x")
+    assert daemon.handle(request("storage.insert", "port-1", image=str(image)))["ok"]
+    assert daemon.handle(request("keyboard.type", "port-2", text="x"))["error"]["code"] == "busy"
+    daemon.handle(request("storage.eject", "port-1"))
+    assert daemon.handle(request("keyboard.type", "port-2", text="x"))["ok"]
+
+
+def test_an_old_hold_is_taken_away_when_others_wait(ports):
+    targets, log = ports
+    daemon = Daemon(targets, queue_timeout=1, hold_timeout=0.1)
+    daemon.handle(request("keyboard.down", "port-1", key="f2"))
+    time.sleep(0.15)
+    assert daemon.handle(request("keyboard.type", "port-2", text="x"))["ok"]
+    assert log[-4:] == [("select", "port-1"), ("release", "port-1"),
+                        ("select", "port-2"), ("type", "port-2")]
+    assert not targets["port-1"].holding
+
+
+def test_a_hold_runs_out_while_waiting(ports):
+    targets, log = ports
+    daemon = Daemon(targets, queue_timeout=2, hold_timeout=0.3)
+    daemon.handle(request("keyboard.down", "port-1", key="f2"))
+    thread, replies = in_background(daemon, request("keyboard.type", "port-2", text="x"))
+    thread.join(2)
+    assert replies == [{"ok": True, "result": {}}]
+
+
+def test_waiting_commands_run_in_turn(ports):
+    targets, log = ports
+    daemon = Daemon(targets, queue_timeout=5)
+    daemon.handle(request("keyboard.down", "port-1", key="f2"))
+    threads = [in_background(daemon, request("keyboard.type", "port-2", text="x"))[0]
+               for _ in range(3)]
+    time.sleep(0.1)
+    daemon.handle(request("keyboard.up", "port-1", key="f2"))
+    for thread in threads:
+        thread.join(2)
+    assert log.count(("type", "port-2")) == 3
+
+
+def test_status_of_a_target_alone_on_its_kvm_has_no_queue(daemon):
+    assert "kvm" not in daemon.handle(request("status"))["result"]
