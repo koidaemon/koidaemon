@@ -19,9 +19,17 @@ Configuration:
     verify_tls = true                   # optional; false skips the check
     keymap = "en-us"                    # optional; kvmd's default otherwise
     timeout = 30                        # optional; seconds per request
+    port = "1.2"                        # optional; the target's port on a switch
+    switch_settle = 1.0                 # optional; seconds to wait after switching
 
 A PiKVM's certificate is self-signed out of the box: either give its
 certificate as ca_file (better) or set verify_tls = false.
+
+A PiKVM Switch, or a kvmd KVM with its own ports such as a GL.iNet one,
+serves several targets: give each its port, as kvmd names it (unit.channel,
+from 1.1).  The keyboard, mouse, video and USB storage follow the active
+port, so koid switches to a target's port before each command, and the
+targets share one queue.
 """
 
 from __future__ import annotations
@@ -74,6 +82,12 @@ MIN_CD_SIZE = 300 * 2048
 # How long kvmd may take to notice an uploaded image, and how often to look.
 IMAGE_WAIT = 10.0
 IMAGE_POLL_INTERVAL = 0.25
+
+# How often to look whether a switch has changed port.
+SWITCH_POLL_INTERVAL = 0.1
+
+# A port as kvmd's switch names it: unit 1-5, channel 1-4.
+PORT_PATTERN = re.compile(r"^[1-5]\.[1-4]$")
 
 
 class _Unavailable(BackendError):
@@ -132,7 +146,13 @@ class PiKVMBackend(Backend):
         self.timeout = settings.get_float("timeout", 30.0)
         ca_file = settings.get_path("ca_file", None)
         verify_tls = settings.get_bool("verify_tls", True)
+        self.port = settings.get_str("port", None)
+        self.switch_settle = settings.get_float("switch_settle", 1.0)
         settings.finish()
+        if self.port is not None and not PORT_PATTERN.match(self.port):
+            raise ConfigError('target %r: port must be a switch port such as "1.2"' % target)
+        if self.switch_settle < 0:
+            raise ConfigError("target %r: switch_settle cannot be negative" % target)
         self._tls = self._tls_context(ca_file, verify_tls)
         # The last screen size seen, so that placing the pointer does not
         # need kvmd's streamer started for every move.
@@ -143,6 +163,9 @@ class PiKVMBackend(Backend):
         # own WebSocket closes they are pressed again.
         self._held_keys: list[str] = []
         self._held_buttons: list[str] = []
+        # Whether koid inserted an image for this target and has not
+        # ejected it.
+        self._inserted = False
 
     @staticmethod
     def _tls_context(ca_file: pathlib.Path | None, verify: bool) -> ssl.SSLContext:
@@ -166,7 +189,46 @@ class PiKVMBackend(Backend):
     def describe(self) -> dict:
         description = super().describe()
         description["url"] = self.url
+        if self.port is not None:
+            description["port"] = self.port
         return description
+
+    # ------------------------------------------------------------------
+    # Switch ports
+    # ------------------------------------------------------------------
+
+    def _active_port(self) -> str | None:
+        summary = self._json("GET", "switch").get("summary") or {}
+        return summary.get("active_id")
+
+    def select(self) -> None:
+        if self.port is None or self._active_port() == self.port:
+            return
+        LOG.info("%s: switching %s to port %s", self.target, self.url, self.port)
+        self._json("POST", "switch/set_active", {"port": self.port})
+        deadline = time.monotonic() + self.timeout
+        while self._active_port() != self.port:
+            if time.monotonic() >= deadline:
+                raise BackendError("%s did not switch to port %s" % (self.url, self.port))
+            time.sleep(SWITCH_POLL_INTERVAL)
+        # The target sees a new keyboard and drive, and the video a new
+        # signal; keys sent at once can be lost.
+        self._screen = None
+        time.sleep(self.switch_settle)
+
+    @property
+    def holding(self) -> bool:
+        return bool(self._held_keys or self._held_buttons or self._inserted)
+
+    def release(self) -> None:
+        for key in reversed(self._held_keys):
+            self._json("POST", "hid/events/send_key", {"key": key, "state": "0"})
+        self._held_keys.clear()
+        for button in reversed(self._held_buttons):
+            self._json("POST", "hid/events/send_mouse_button", {"button": button, "state": "0"})
+        self._held_buttons.clear()
+        if self._inserted:
+            self.storage_eject()
 
     # ------------------------------------------------------------------
     # HTTP
@@ -247,13 +309,20 @@ class PiKVMBackend(Backend):
         return self._screen
 
     def status(self) -> dict:
+        # status does not switch ports: on another port, the video is
+        # another target's.
+        if self.port is not None and self._active_port() != self.port:
+            return {"online": True, "video": None, "port": self.port, "active": False}
         # Only reports video while kvmd's streamer happens to be running:
         # starting it just to look would make status slow.
         size = self._remember_screen(self._source())
         video = None
         if size is not None:
             video = {"width": size[0], "height": size[1]}
-        return {"online": True, "video": video}
+        status = {"online": True, "video": video}
+        if self.port is not None:
+            status.update(port=self.port, active=True)
+        return status
 
     def _watch(self) -> WebSocket:
         """A connection to kvmd's WebSocket, which keeps its streamer running."""
@@ -488,6 +557,7 @@ class PiKVMBackend(Backend):
         }
         self._json("POST", "msd/set_params", params)
         self._json("POST", "msd/set_connected", {"connected": "1"})
+        self._inserted = True
 
         # kvmd quietly drops flags it cannot honour, such as cdrom for an
         # image too big to be a CD, so check what it actually did.
@@ -520,6 +590,7 @@ class PiKVMBackend(Backend):
 
     def storage_eject(self) -> None:
         self._disconnect(self._msd())
+        self._inserted = False
 
     def storage_status(self) -> dict:
         drive = self._msd().get("drive") or {}

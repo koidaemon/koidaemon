@@ -32,6 +32,32 @@ A PiKVM's certificate is self-signed. Give it to koid as `ca_file`: koid
 then trusts that certificate whatever name the PiKVM is reached by.
 `verify_tls = false` turns checking off altogether.
 
+### Switches
+
+A PiKVM Switch, or a kvmd KVM with ports of its own such as a GL.iNet
+one, serves a target per port. Give each target the same `url` and its
+`port` as kvmd names it, unit and channel (the first port is `"1.1"`):
+
+```toml
+[targets.board-c]
+backend = "pikvm"
+url = "https://192.0.2.30"
+password_file = "/run/secrets/switch"
+port = "1.2"
+switch_settle = 1.0                  # optional; seconds to wait after switching
+```
+
+The keyboard, mouse, video and USB storage follow the switch's active
+port. Before each command but `status`, koid switches to the target's
+port if it is not already there (`POST /api/switch/set_active`), waits
+until kvmd says it has, then waits `switch_settle` seconds for the target
+to find its keyboard and drive. The targets of one switch share a queue,
+and a target with keys held or an image inserted keeps the switch on its
+port until it lets them go: see "Sharing a KVM" in
+[protocol.md](protocol.md).
+
+Only one koid may drive a KVM: two would switch ports under each other.
+
 ## How commands map to kvmd
 
 Every request carries the `X-KVMD-User` and `X-KVMD-Passwd` headers.

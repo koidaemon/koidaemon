@@ -85,6 +85,16 @@ class FakeKVMD:
         self.unlisted_reads = 1
         self._unlisted: dict[str, int] = {}
 
+        # A switch: its ports, and the active one, as kvmd names them.  None
+        # for a KVM without one, which has no /api/switch.
+        self.ports: list[str] | None = None
+        self.active_port: str | None = None
+        # Requests for the switch's state that still show the old port
+        # after a change, as a real switch takes a moment.
+        self.switch_lag = 0
+        self._lagging = 0
+        self._previous_port: str | None = None
+
         # Misbehaviour, for testing how the backend copes.
         self.answer_everything_with: tuple[int, bytes] | None = None
         self.ignore_connect = False
@@ -271,6 +281,33 @@ class FakeKVMD:
 
     _route_hid_events_send_mouse_move = _route_hid_print
     _route_hid_events_send_mouse_wheel = _route_hid_print
+
+    # Switch.
+
+    def _route_switch(self, handler, request) -> None:
+        if self.ports is None:
+            self._json(handler, 404, False, {"error": "NotFound", "error_msg": "no route"})
+            return
+        active = self.active_port
+        if self._lagging > 0:
+            self._lagging -= 1
+            active = self._previous_port
+        self._ok(handler, {"summary": {"active_id": active, "synced": True},
+                           "model": {"ports": [{"id": port} for port in self.ports]}})
+
+    def _route_switch_set_active(self, handler, request) -> None:
+        port = request.query.get("port")
+        if self.ports is None or port not in self.ports:
+            self._fail(handler, "ValidatorError", "bad port %r" % port)
+            return
+        # Like a switch, the USB devices go with the port: kvmd's keys are
+        # released, and the drive stays as it is (the target loses it).
+        self._previous_port, self.active_port = self.active_port, port
+        self._lagging = self.switch_lag
+        with self._lock:
+            self.held_keys.clear()
+            self.held_buttons.clear()
+        self._ok(handler)
 
     # Mass storage.
 

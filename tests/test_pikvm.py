@@ -629,3 +629,110 @@ def test_a_pushed_image_that_ends_short_is_not_kept(kvmd, backend):
 def test_image_names_are_safe():
     name = pikvm.image_name("My Disk (1).iso", "abcdef0123456789")
     assert name == "koid-abcdef012345-My_Disk__1_.iso"
+
+
+# ----------------------------------------------------------------------
+# Switch ports
+# ----------------------------------------------------------------------
+
+@pytest.fixture
+def switch(kvmd):
+    kvmd.ports = ["1.1", "1.2", "1.3", "1.4"]
+    kvmd.active_port = "1.4"
+    return kvmd
+
+
+@pytest.mark.parametrize("port", ["1", "0.1", "1.5", "6.1", "1.2.3", "a"])
+def test_a_bad_port(tmp_path, port):
+    with pytest.raises(ConfigError, match="switch port"):
+        make_backend(tmp_path, "https://pikvm.lab", port=port)
+
+
+def test_describe_names_the_port(tmp_path):
+    backend = make_backend(tmp_path, "https://pikvm.lab", port="1.2")
+    assert backend.describe()["port"] == "1.2"
+
+
+def test_ports_share_a_resource(tmp_path):
+    one = make_backend(tmp_path, "https://pikvm.lab", port="1.1")
+    two = make_backend(tmp_path, "https://pikvm.lab/", port="1.2")
+    assert one.resource == two.resource
+
+
+def test_select_switches_to_the_port(tmp_path, switch):
+    switch.switch_lag = 2
+    backend = make_backend(tmp_path, switch.url, port="1.2", switch_settle=0)
+    backend.select()
+    assert switch.active_port == "1.2"
+    assert [call.query for call in switch.calls("switch/set_active")] == [{"port": "1.2"}]
+    # Waited until the switch said so.
+    assert len(switch.calls("switch")) >= 3
+
+
+def test_select_on_the_active_port_does_nothing(tmp_path, switch):
+    backend = make_backend(tmp_path, switch.url, port="1.4")
+    backend.select()
+    assert switch.calls("switch/set_active") == []
+
+
+def test_select_without_a_port_does_not_ask(backend, kvmd):
+    backend.select()
+    assert kvmd.requests == []
+
+
+def test_a_switch_that_does_not_switch(tmp_path, switch):
+    switch.switch_lag = 1000
+    backend = make_backend(tmp_path, switch.url, port="1.2", timeout=0.3)
+    with pytest.raises(BackendError, match="did not switch to port 1.2"):
+        backend.select()
+
+
+def test_status_on_another_port(tmp_path, switch):
+    backend = make_backend(tmp_path, switch.url, port="1.2")
+    assert backend.status() == {"online": True, "video": None, "port": "1.2", "active": False}
+    assert switch.calls("switch/set_active") == []
+
+
+def test_status_on_the_active_port(tmp_path, switch):
+    switch.stream_forever = True
+    backend = make_backend(tmp_path, switch.url, port="1.4")
+    assert backend.status() == {"online": True, "video": {"width": 1920, "height": 1080},
+                                "port": "1.4", "active": True}
+
+
+def test_held_keys_and_buttons_hold_the_kvm(backend, kvmd):
+    assert not backend.holding
+    backend.key_down(keys.LEFT_SHIFT)
+    assert backend.holding
+    backend.key_up(keys.LEFT_SHIFT)
+    assert not backend.holding
+    backend.mouse_down("left")
+    assert backend.holding
+    backend.mouse_click("left", 1, None, None)
+    assert not backend.holding
+
+
+def test_an_inserted_image_holds_the_kvm(backend, kvmd, image):
+    backend.storage_insert(LocalImage(image), "stick", False)
+    assert backend.holding
+    backend.storage_eject()
+    assert not backend.holding
+
+
+def test_release_lets_go_of_everything(backend, kvmd, image):
+    backend.storage_insert(LocalImage(image), "stick", False)
+    backend.key_down(keys.LEFT_SHIFT)
+    backend.key_down(keys.LEFT_CTRL)
+    backend.mouse_down("right")
+    backend.release()
+    assert not backend.holding
+    assert kvmd.held_keys == set() and kvmd.held_buttons == set()
+    assert not kvmd.drive["connected"]
+    released = [call.query["key"] for call in kvmd.calls("hid/events/send_key")
+                if call.query.get("state") == "0"]
+    assert released == ["ControlLeft", "ShiftLeft"]
+
+
+def test_release_with_nothing_held_asks_nothing(backend, kvmd):
+    backend.release()
+    assert kvmd.requests == []

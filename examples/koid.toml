@@ -19,3 +19,16 @@ backend = "pikvm"
 url = "https://192.0.2.20"
 password_file = "/run/secrets/pikvm-b"
 ca_file = "pikvm-b.pem"
+
+# Two boards on ports of a kvmd switch: they take turns.
+[targets.board-c]
+backend = "pikvm"
+url = "https://192.0.2.30"
+password_file = "/run/secrets/switch"
+port = "1.1"
+
+[targets.board-d]
+backend = "pikvm"
+url = "https://192.0.2.30"
+password_file = "/run/secrets/switch"
+port = "1.2"
