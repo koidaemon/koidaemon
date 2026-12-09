@@ -37,15 +37,13 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-import pathlib
 import re
-import ssl
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
-from koidaemon import commands, keys
+from koidaemon import commands, keys, tls
 from koidaemon.backends.base import Backend, Settings, Snapshot
 from koidaemon.errors import BackendError, ConfigError, InvalidRequest, Unsupported
 from koidaemon.images import jpeg_size
@@ -137,7 +135,7 @@ class PiKVMBackend(Backend):
             raise ConfigError('target %r: port must be a switch port such as "1.2"' % target)
         if self.switch_settle < 0:
             raise ConfigError("target %r: switch_settle cannot be negative" % target)
-        self._tls = self._tls_context(ca_file, verify_tls)
+        self._tls = tls.client_context(ca_file, verify_tls)
         # The last screen size seen, so that placing the pointer does not
         # need kvmd's streamer started for every move.
         self._screen: tuple[int, int] | None = None
@@ -150,21 +148,6 @@ class PiKVMBackend(Backend):
         # Whether koid inserted an image for this target and has not
         # ejected it.
         self._inserted = False
-
-    @staticmethod
-    def _tls_context(ca_file: pathlib.Path | None, verify: bool) -> ssl.SSLContext:
-        if ca_file is not None:
-            context = ssl.create_default_context(cafile=str(ca_file))
-            # A PiKVM's own certificate names the device, which rarely
-            # matches the name it is reached by; trusting that one
-            # certificate is the check that matters.
-            context.check_hostname = False
-            return context
-        context = ssl.create_default_context()
-        if not verify:
-            context.check_hostname = False
-            context.verify_mode = ssl.CERT_NONE
-        return context
 
     @property
     def resource(self) -> str:
