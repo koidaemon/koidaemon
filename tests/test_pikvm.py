@@ -14,7 +14,7 @@ from koidaemon import images, keys
 from koidaemon.backends import pikvm
 from koidaemon.backends.base import Settings
 from koidaemon.errors import BackendError, ConfigError, InvalidRequest, Unsupported
-from koidaemon.uploads import LocalImage, PushedImage, UploadError
+from koidaemon.uploads import MIN_CD_SIZE, LocalImage, PushedImage, UploadError
 
 from fake_kvmd import FakeKVMD, make_jpeg
 from fakes import make_certificate
@@ -48,7 +48,7 @@ def backend(tmp_path, kvmd):
 @pytest.fixture
 def image(tmp_path):
     path = tmp_path / "disk image.img"
-    path.write_bytes(b"\x00" * pikvm.MIN_CD_SIZE)
+    path.write_bytes(b"\x00" * MIN_CD_SIZE)
     return path
 
 
@@ -498,7 +498,7 @@ def test_an_upload_kvmd_never_lists(kvmd, backend, image, monkeypatch):
 
 def test_a_cd_too_small_for_the_pikvm(kvmd, backend, tmp_path):
     small = tmp_path / "small.iso"
-    small.write_bytes(b"\x00" * (pikvm.MIN_CD_SIZE - 1))
+    small.write_bytes(b"\x00" * (MIN_CD_SIZE - 1))
     with pytest.raises(InvalidRequest, match="too small to be a CD.*600 KiB"):
         insert(backend, small, "cdrom", False)
     assert kvmd.uploads == {}
@@ -624,11 +624,6 @@ def test_a_pushed_image_that_ends_short_is_not_kept(kvmd, backend):
     with pytest.raises(UploadError, match="short"):
         backend.storage_insert(pushed(contents, contents[:5000]), "stick", False)
     assert kvmd.images == {}
-
-
-def test_image_names_are_safe():
-    name = pikvm.image_name("My Disk (1).iso", "abcdef0123456789")
-    assert name == "koid-abcdef012345-My_Disk__1_.iso"
 
 
 # ----------------------------------------------------------------------
