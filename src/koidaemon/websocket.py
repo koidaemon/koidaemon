@@ -2,28 +2,39 @@
 #
 # SPDX-License-Identifier: MIT
 
-"""Just enough of a WebSocket client (RFC 6455) to stay connected.
+"""Just enough of a WebSocket client (RFC 6455) to stay connected, and to
+pass messages both ways.
 
 kvmd only runs its video streamer while a client is connected to its
-WebSocket, so the pikvm backend holds one open while it needs video.  This
-client never sends data: it answers pings, so the server does not drop it,
-and throws away everything else the server sends.
+WebSocket, so the pikvm backend holds one open while it needs video and
+sends nothing.  Other KVMs are driven by messages over one.  The client
+answers pings, so the server does not drop it, and passes whole messages
+from the server to on_message, or keeps them for receive() if asked to;
+otherwise it throws them away.
 """
 
 from __future__ import annotations
 
 import base64
 import hashlib
+import logging
 import os
+import queue
 import socket
 import ssl
 import struct
 import threading
 import urllib.parse
+from typing import Callable
+
+LOG = logging.getLogger(__name__)
 
 # From RFC 6455, section 1.3.
 ACCEPT_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
+OPCODE_CONTINUATION = 0x0
+OPCODE_TEXT = 0x1
+OPCODE_BINARY = 0x2
 OPCODE_CLOSE = 0x8
 OPCODE_PING = 0x9
 OPCODE_PONG = 0xA
@@ -48,6 +59,17 @@ def accept_key(key: str) -> str:
     return base64.b64encode(digest).decode()
 
 
+def apply_mask(payload: bytes, mask: bytes) -> bytes:
+    """XOR payload with the 4-byte mask repeated, as one big integer, which
+    is far quicker than byte by byte for megabytes of disk image."""
+    if not payload:
+        return payload
+    length = len(payload)
+    repeated = (mask * (length // 4 + 1))[:length]
+    value = int.from_bytes(payload, "big") ^ int.from_bytes(repeated, "big")
+    return value.to_bytes(length, "big")
+
+
 def encode_frame(opcode: int, payload: bytes = b"", mask: bytes | None = None) -> bytes:
     """One final frame.  Clients must mask what they send; servers must not."""
     first = 0x80 | opcode
@@ -61,12 +83,17 @@ def encode_frame(opcode: int, payload: bytes = b"", mask: bytes | None = None) -
         header = struct.pack(">BBQ", first, mask_bit | 127, length)
     if mask is None:
         return header + payload
-    masked = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
-    return header + mask + masked
+    return header + mask + apply_mask(payload, mask)
 
 
 def read_frame(stream) -> tuple[int, bytes]:
     """Read one frame from a file-like stream: (opcode, payload)."""
+    _final, opcode, payload = read_frame_parts(stream)
+    return opcode, payload
+
+
+def read_frame_parts(stream) -> tuple[bool, int, bytes]:
+    """Read one frame: (whether it ends its message, opcode, payload)."""
     first, second = _read_exactly(stream, 2)
     opcode = first & 0x0F
     length = second & 0x7F
@@ -77,8 +104,8 @@ def read_frame(stream) -> tuple[int, bytes]:
     mask = _read_exactly(stream, 4) if second & 0x80 else None
     payload = _read_exactly(stream, length)
     if mask is not None:
-        payload = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
-    return opcode, payload
+        payload = apply_mask(payload, mask)
+    return bool(first & 0x80), opcode, payload
 
 
 def _read_exactly(stream, size: int) -> bytes:
@@ -92,15 +119,23 @@ class WebSocket:
     """A WebSocket connection, kept alive by a background thread.
 
     Use it as a context manager: the connection is open inside the block
-    and closed when it ends.
+    and closed when it ends.  Messages from the server are text (str) or
+    binary (bytes).  They go to on_message, called from the reader thread,
+    and with keep_messages are also kept for receive().
     """
 
     def __init__(self, url: str, headers: dict | None = None,
-                 tls: ssl.SSLContext | None = None, timeout: float = 30.0) -> None:
+                 tls: ssl.SSLContext | None = None, timeout: float = 30.0,
+                 on_message: Callable[[str | bytes], None] | None = None,
+                 keep_messages: bool = False) -> None:
         self.url = url
         self.headers = headers or {}
         self.tls = tls
         self.timeout = timeout
+        self.on_message = on_message
+        self.keep_messages = keep_messages
+        # Whole messages from the server, then None once it has gone.
+        self._messages: queue.Queue = queue.Queue()
         self._socket = None
         self._stream = None
         self._thread = None
@@ -188,19 +223,74 @@ class WebSocket:
         with self._send_lock:
             self._socket.sendall(frame)
 
+    def send_text(self, text: str) -> None:
+        """Send one text message."""
+        self._send_message(OPCODE_TEXT, text.encode())
+
+    def send_binary(self, data: bytes) -> None:
+        """Send one binary message."""
+        self._send_message(OPCODE_BINARY, data)
+
+    def _send_message(self, opcode: int, payload: bytes) -> None:
+        try:
+            self._send(opcode, payload)
+        except (OSError, AttributeError) as error:
+            # AttributeError: the socket is already gone.
+            raise WebSocketError("the connection closed") from error
+
+    def receive(self, timeout: float | None = None) -> str | bytes:
+        """The next message the server sent, waiting up to timeout seconds
+        (the connection's timeout by default).  Needs keep_messages."""
+        if timeout is None:
+            timeout = self.timeout
+        try:
+            message = self._messages.get(timeout=timeout)
+        except queue.Empty:
+            raise WebSocketError("the server sent nothing for %g seconds" % timeout) from None
+        if message is None:
+            # Leave the marker for anyone else waiting.
+            self._messages.put(None)
+            raise WebSocketError("the connection closed")
+        return message
+
     def _read_frames(self) -> None:
+        # A message may come in fragments: a text or binary frame, then
+        # continuation frames up to the final one, with control frames
+        # such as pings in between.
+        kind, parts = None, []
         try:
             while True:
-                opcode, payload = read_frame(self._stream)
+                final, opcode, payload = read_frame_parts(self._stream)
                 if opcode == OPCODE_PING:
                     self._send(OPCODE_PONG, payload)
                 elif opcode == OPCODE_CLOSE:
                     return
+                elif opcode in (OPCODE_TEXT, OPCODE_BINARY, OPCODE_CONTINUATION):
+                    if opcode != OPCODE_CONTINUATION:
+                        kind, parts = opcode, []
+                    parts.append(payload)
+                    if final and kind is not None:
+                        message = b"".join(parts)
+                        if kind == OPCODE_TEXT:
+                            message = message.decode()
+                        kind, parts = None, []
+                        self._deliver(message)
         except (OSError, ValueError, WebSocketError):
             # The connection closed, from either end.
             return
         finally:
+            self._messages.put(None)
             self._server_closed.set()
+
+    def _deliver(self, message: str | bytes) -> None:
+        if self.keep_messages:
+            self._messages.put(message)
+        if self.on_message is not None:
+            try:
+                self.on_message(message)
+            except Exception:
+                # Not the connection's fault: keep reading.
+                LOG.exception("%s: handling a message failed", self.url)
 
     def close(self) -> None:
         """Close the connection with the close handshake: send a close frame

@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: MIT
 
+import contextlib
 import io
 import socket
 import threading
@@ -184,3 +185,125 @@ def test_close_gives_up_on_a_silent_server(monkeypatch):
     start = time.monotonic()
     connection.close()
     assert time.monotonic() - start < 0.9
+
+
+@pytest.mark.parametrize("length", [0, 1, 3, 4, 5, 1000, 2 * 1024 * 1024 + 3])
+def test_apply_mask_matches_byte_by_byte(length):
+    payload = bytes(index % 253 for index in range(length))
+    mask = b"\x9a\x01\xff\x42"
+    expected = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
+    assert websocket.apply_mask(payload, mask) == expected
+
+
+def test_frames_say_whether_they_end_a_message():
+    frame = websocket.encode_frame(websocket.OPCODE_BINARY, b"abc")
+    assert websocket.read_frame_parts(io.BytesIO(frame)) == (True, websocket.OPCODE_BINARY, b"abc")
+    unfinished = bytes([frame[0] & 0x7F]) + frame[1:]
+    assert websocket.read_frame_parts(io.BytesIO(unfinished))[0] is False
+
+
+def serve(frames):
+    """A WebSocket server for one client that sends frames, then answers
+    each message with "echo " and its contents, split over two frames,
+    until the client closes."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+
+    def run():
+        connection, _ = listener.accept()
+        with connection, contextlib.suppress(OSError, websocket.WebSocketError):
+            stream = connection.makefile("rb")
+            key = None
+            while True:
+                line = stream.readline().decode()
+                if line.lower().startswith("sec-websocket-key:"):
+                    key = line.split(":", 1)[1].strip()
+                if line in ("\r\n", ""):
+                    break
+            connection.sendall(("HTTP/1.1 101 Switching Protocols\r\n"
+                                "Sec-WebSocket-Accept: %s\r\n\r\n"
+                                % websocket.accept_key(key)).encode())
+            for frame in frames:
+                connection.sendall(frame)
+            while True:
+                opcode, payload = websocket.read_frame(stream)
+                if opcode == websocket.OPCODE_PONG:
+                    continue
+                if opcode == websocket.OPCODE_CLOSE:
+                    connection.sendall(websocket.encode_frame(websocket.OPCODE_CLOSE, payload))
+                    break
+                reply = b"echo " + payload
+                half = len(reply) // 2
+                first = websocket.encode_frame(opcode, reply[:half])
+                connection.sendall(bytes([first[0] & 0x7F]) + first[1:])
+                connection.sendall(websocket.encode_frame(websocket.OPCODE_CONTINUATION,
+                                                          reply[half:]))
+        listener.close()
+
+    threading.Thread(target=run, daemon=True).start()
+    return "ws://127.0.0.1:%d/" % listener.getsockname()[1]
+
+
+def test_messages_are_passed_on_whole():
+    # Go's coder/websocket, which a JetKVM uses, sends each message as a
+    # frame that is not final and an empty final continuation.
+    frames = [
+        b"\x01\x05hello" + b"\x80\x00",
+        websocket.encode_frame(websocket.OPCODE_PING, b"?"),
+        websocket.encode_frame(websocket.OPCODE_BINARY, b"\x00\x01"),
+        b"\x01\x03one" + websocket.encode_frame(websocket.OPCODE_PING) + b"\x80\x03two",
+    ]
+    received = []
+    with WebSocket(serve(frames), on_message=received.append) as connection:
+        connection.send_text("hi")
+        wait_for(lambda: len(received) == 4)
+    assert received == ["hello", b"\x00\x01", "onetwo", "echo hi"]
+
+
+def test_binary_messages_both_ways():
+    payload = bytes(range(256)) * 300
+    with WebSocket(serve([]), keep_messages=True) as connection:
+        connection.send_binary(payload)
+        assert connection.receive(timeout=5) == b"echo " + payload
+
+
+def test_receive_times_out():
+    with WebSocket(serve([]), keep_messages=True) as connection:
+        with pytest.raises(WebSocketError, match="sent nothing"):
+            connection.receive(timeout=0.1)
+
+
+def test_messages_are_dropped_unless_kept():
+    with WebSocket(serve([])) as connection:
+        connection.send_binary(b"abc")
+        with pytest.raises(WebSocketError, match="sent nothing"):
+            connection.receive(timeout=0.3)
+
+
+def test_a_failing_handler_does_not_stop_the_reader(caplog):
+    def handle(message):
+        raise RuntimeError("oops")
+
+    with WebSocket(serve([]), on_message=handle, keep_messages=True) as connection:
+        connection.send_text("one")
+        assert connection.receive(timeout=5) == "echo one"
+        connection.send_text("two")
+        assert connection.receive(timeout=5) == "echo two"
+    assert "handling a message failed" in caplog.text
+
+
+def test_receive_after_the_end():
+    connection = WebSocket(serve([]), keep_messages=True)
+    connection.open()
+    connection.close()
+    with pytest.raises(WebSocketError, match="closed"):
+        connection.receive(timeout=1)
+
+
+def test_sending_after_the_end():
+    connection = WebSocket(serve([]))
+    connection.open()
+    connection.close()
+    with pytest.raises(WebSocketError, match="closed"):
+        connection.send_text("late")
