@@ -32,6 +32,8 @@ What has been tested on real hardware so far:
   board with a 1920x1080 Linux console. See [docs/pikvm.md](docs/pikvm.md)
   for how a target sees the USB drive.
 
+To add one, see [docs/backends.md](docs/backends.md).
+
 ## Install
 
 Needs Python 3.11 or later.
