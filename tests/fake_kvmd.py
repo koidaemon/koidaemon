@@ -186,20 +186,21 @@ class FakeKVMD:
     # Video.
 
     def _route_ws(self, handler, request) -> None:
-        handler.send_response(101)
-        handler.send_header("Upgrade", "websocket")
-        handler.send_header("Connection", "Upgrade")
-        handler.send_header("Sec-WebSocket-Accept",
-                            websocket.accept_key(request.headers["Sec-WebSocket-Key"]))
-        handler.end_headers()
-        handler.close_connection = True
         stream = request.query.get("stream", "1") in ("1", "true")
-
+        # Counted before answering, so that a client sees itself watching
+        # as soon as it has connected.
         with self._lock:
             self.watch_count += 1
             if stream:
                 self.watchers += 1
         try:
+            handler.send_response(101)
+            handler.send_header("Upgrade", "websocket")
+            handler.send_header("Connection", "Upgrade")
+            handler.send_header("Sec-WebSocket-Accept",
+                                websocket.accept_key(request.headers["Sec-WebSocket-Key"]))
+            handler.end_headers()
+            handler.close_connection = True
             # kvmd sends events straight away, and pings to check the
             # client is still there.
             handler.wfile.write(websocket.encode_frame(0x1, b'{"event_type": "loop"}'))
