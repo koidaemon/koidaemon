@@ -11,6 +11,11 @@ jobs:
     strategy:
       matrix:
         python: ["3.11", "3.12", "3.13"]
+        extras: ["test,jetkvm"]
+        # Once without the jetkvm extra, as most installs are.
+        include:
+          - python: "3.13"
+            extras: "test"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -18,5 +23,5 @@ jobs:
           python-version: ${{ matrix.python }}
       # liblzo2 lets the raritan-legacy tests check against the reference LZO.
       - run: sudo apt-get update && sudo apt-get install -y liblzo2-2
-      - run: pip install -e '.[test]'
+      - run: pip install -e '.[${{ matrix.extras }}]'
       - run: python -m pytest
