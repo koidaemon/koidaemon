@@ -15,6 +15,7 @@ from koidaemon.errors import ConfigError
 
 # Backend name -> "module:class".
 BACKENDS = {
+    "dummy": "koidaemon.backends.dummy:DummyBackend",
     "pikvm": "koidaemon.backends.pikvm:PiKVMBackend",
     "raritan-legacy": "koidaemon.backends.raritan_legacy:RaritanLegacyBackend",
 }

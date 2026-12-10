@@ -3,8 +3,9 @@
 A backend drives one target: one machine behind a KVM. koid creates one
 per configured target and calls its methods with arguments already
 checked, so a backend never sees malformed input.
-`src/koidaemon/backends/base.py` defines the interface; `pikvm.py` is a
-good example to follow.
+`src/koidaemon/backends/base.py` defines the interface.
+`dummy.py`, which pretends to be a KVM, is the smallest complete backend;
+`pikvm.py` is a real one to follow.
 
 ## The class
 
