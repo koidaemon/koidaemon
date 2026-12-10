@@ -5,6 +5,10 @@ socket = "/run/koidaemon/koid.sock"
 socket_mode = "0660"
 # socket_group = "koid"
 
+# No KVM at all: for trying koid and its clients.
+[targets.dummy-a]
+backend = "dummy"
+
 # Port 1 of a first-generation Raritan Dominion KX switch.
 [targets.raritan-legacy-a]
 backend = "raritan-legacy"
