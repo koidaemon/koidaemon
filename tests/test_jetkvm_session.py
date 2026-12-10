@@ -4,6 +4,7 @@
 
 """The jetkvm backend against a fake JetKVM, over real WebRTC."""
 
+import asyncio
 import hashlib
 import io
 import time
@@ -212,6 +213,20 @@ def test_taken_over(fake, backend):
     fake.kick()
     connect(backend)
     assert fake.sessions == 2
+
+
+def test_taken_over_before_the_jetkvm_says_so(fake, backend):
+    # The channels can close before otherSessionConnected arrives.
+    connect(backend)
+    session = backend._session
+    asyncio.run_coroutine_threadsafe(_close_channels(session), backend._loop).result(5)
+    connect(backend)
+    assert backend._session is not session
+
+
+async def _close_channels(session):
+    session._rpc.close()
+    session._hid.close()
 
 
 def test_close(fake, backend):

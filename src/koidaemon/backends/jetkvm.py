@@ -400,8 +400,21 @@ class _Session:
     # ------------------------------------------------------------------
 
     def _check(self) -> None:
+        # The channels can close before the JetKVM says another session
+        # took over.
+        if not self.lost and any(channel.readyState != "open"
+                                 for channel in (self._rpc, self._hid)):
+            self._lose("%s: the session was closed" % self.url)
         if self.lost:
             raise BackendError(self.lost)
+
+    @property
+    def usable(self) -> bool:
+        try:
+            self._check()
+        except BackendError:
+            return False
+        return True
 
     def _lose(self, reason: str) -> None:
         """Fail everything waiting on the session, which cannot be used."""
@@ -520,7 +533,7 @@ class JetKVMBackend(Backend):
             self._idle.cancel()
         try:
             session = self._session
-            if session is None or session.lost or (video and not session.has_video):
+            if session is None or not session.usable or (video and not session.has_video):
                 await self._drop()
                 session = await self._connect(video)
                 LOG.info("%s: connected to %s", self.target, self.url)
