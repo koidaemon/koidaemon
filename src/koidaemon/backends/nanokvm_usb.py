@@ -182,7 +182,7 @@ def to_mouse_range(position: int, size: int) -> int:
 class NanoKVMUSBBackend(Backend):
     name = "nanokvm-usb"
     capabilities = frozenset((commands.SNAPSHOT, commands.KEYBOARD, commands.KEYBOARD_MEDIA,
-                              commands.MOUSE, commands.KVM_RESET))
+                              commands.KEYBOARD_STATE, commands.MOUSE, commands.KVM_RESET))
     mouse_buttons = tuple(MOUSE_BUTTONS)
 
     def __init__(self, target: str, settings: Settings) -> None:
@@ -369,20 +369,37 @@ class NanoKVMUSBBackend(Backend):
     # Status and screen
     # ------------------------------------------------------------------
 
-    def status(self) -> dict:
+    def _info(self) -> bytes:
+        """GET_INFO's answer: the chip's version, whether the target has
+        found the keyboard and mouse, and the target's lock lights."""
         info = self._command(CMD_GET_INFO)
         if len(info) < 3:
             raise BackendError("the NanoKVM-USB sent a short answer to GET_INFO")
-        version = info[0] - 0x30
+        return info
+
+    @staticmethod
+    def _keyboard_state(info: bytes) -> dict:
         leds = info[2]
         return {
-            "online": True,
-            "chip_version": "V%.1f" % (1.0 + version / 10),
             # Whether the target has found the keyboard and mouse.
             "usb_connected": bool(info[1]),
             "num_lock": bool(leds & 0x01),
             "caps_lock": bool(leds & 0x02),
             "scroll_lock": bool(leds & 0x04),
+        }
+
+    def keyboard_state(self) -> dict:
+        # GET_INFO alone, as clients ask every few seconds: a chip asked
+        # for status that often once stopped answering until replugged.
+        return self._keyboard_state(self._info())
+
+    def status(self) -> dict:
+        info = self._info()
+        version = info[0] - 0x30
+        return {
+            "online": True,
+            "chip_version": "V%.1f" % (1.0 + version / 10),
+            **self._keyboard_state(info),
             # The capture device cannot say what the target sends without
             # capturing a frame, so the video is unknown; capture is the
             # size koid asks it for.

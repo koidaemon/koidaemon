@@ -6,6 +6,7 @@ import base64
 import grp
 import hashlib
 import json
+import logging
 import os
 import pathlib
 import socket
@@ -71,6 +72,31 @@ def served(daemon):
 def test_commands_reach_the_backend(daemon, backend, command, args, call):
     assert daemon.handle(request(command, **args)) == {"ok": True, "result": {}}
     assert backend.calls == [call]
+
+
+def test_keyboard_state_reaches_the_backend(daemon, backend):
+    assert daemon.handle(request("keyboard.state")) == {"ok": True, "result": {
+        "usb_connected": True, "num_lock": False, "caps_lock": True, "scroll_lock": False,
+    }}
+    assert backend.calls == [("keyboard_state",)]
+
+
+def test_keyboard_state_is_unsupported_without_the_capability(daemon, backend):
+    backend.capabilities -= {commands.KEYBOARD_STATE}
+    reply = daemon.handle(request("keyboard.state"))
+    assert reply == {"ok": False, "error": {
+        "code": "unsupported", "message": "board (fake) cannot do keyboard.state"}}
+    assert backend.calls == []
+
+
+def test_keyboard_state_is_logged_at_debug(daemon, caplog):
+    # Clients ask for it every few seconds, so it must not flood the log.
+    with caplog.at_level(logging.DEBUG, logger="koidaemon.daemon"):
+        daemon.handle(request("keyboard.state"))
+        daemon.handle(request("status"))
+    levels = {r.getMessage(): r.levelno for r in caplog.records}
+    assert levels["board: keyboard.state"] == logging.DEBUG
+    assert levels["board: status"] == logging.INFO
 
 
 def test_a_button_the_mouse_lacks_is_unsupported(daemon, backend):

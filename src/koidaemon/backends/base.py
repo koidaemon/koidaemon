@@ -178,6 +178,12 @@ class Backend:
     def media_press(self, names: list[str]) -> None:
         raise Unsupported("%s cannot press media keys" % self.name)
 
+    def keyboard_state(self) -> dict:
+        """For keyboard.state: {"usb_connected": bool, "num_lock": bool,
+        "caps_lock": bool, "scroll_lock": bool}, asked as cheaply as the
+        KVM allows, for clients that ask every few seconds."""
+        raise Unsupported("%s cannot tell the state of the target's keyboard" % self.name)
+
     def mouse_move(self, x: int, y: int) -> None:
         raise Unsupported("%s has no mouse" % self.name)
 

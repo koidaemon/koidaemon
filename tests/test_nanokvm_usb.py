@@ -10,6 +10,7 @@ import pytest
 from koidaemon import keys
 from koidaemon.backends import nanokvm_usb
 from koidaemon.backends.base import Settings
+from koidaemon.daemon import Daemon
 from koidaemon.errors import BackendError, ConfigError, InvalidRequest, Unsupported
 
 from fake_ch9329 import FakeCH9329
@@ -159,6 +160,34 @@ def test_status(chip, backend):
         nanokvm_usb.CMD_GET_USB_STRING, nanokvm_usb.CMD_GET_USB_STRING,
         nanokvm_usb.CMD_GET_USB_STRING,
     ]
+
+
+@pytest.mark.parametrize("connected, leds, state", [
+    (0x01, 0x00, (True, False, False, False)),
+    (0x01, 0x01, (True, True, False, False)),
+    (0x01, 0x02, (True, False, True, False)),
+    (0x01, 0x04, (True, False, False, True)),
+    (0x01, 0x07, (True, True, True, True)),
+    (0x00, 0x00, (False, False, False, False)),
+    (0x00, 0x02, (False, False, True, False)),
+])
+def test_keyboard_state_asks_only_get_info(chip, backend, connected, leds, state):
+    # Clients ask every few seconds, so it must not read what status does.
+    chip.info = bytes([0x38, connected, leds, 0x00, 0x00, 0x00, 0x00, 0x00])
+    assert backend.keyboard_state() == dict(zip(
+        ("usb_connected", "num_lock", "caps_lock", "scroll_lock"), state))
+    assert [command for command, data in chip.frames] == [nanokvm_usb.CMD_GET_INFO]
+
+
+def test_keyboard_state_through_the_daemon(chip, backend):
+    daemon = Daemon({"board": backend})
+    reply = daemon.handle({"command": "keyboard.state", "target": "board"})
+    assert reply == {"ok": True, "result": {
+        "usb_connected": True, "num_lock": True, "caps_lock": False, "scroll_lock": False,
+    }}
+    assert [command for command, data in chip.frames] == [nanokvm_usb.CMD_GET_INFO]
+    targets = daemon.handle({"command": "targets"})["result"]["targets"]
+    assert "keyboard.state" in targets["board"]["capabilities"]
 
 
 def test_status_reads_the_chip_config_once(chip, backend):

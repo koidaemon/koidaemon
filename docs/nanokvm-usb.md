@@ -30,6 +30,7 @@ Tested on a Debian arm64 host with a NanoKVM-USB (CH9329 chip V1.8):
 |---|---|
 | Keyboard | yes, at most 6 keys besides the modifiers held at once |
 | Media keys | yes, all of `keyboard.media`'s |
+| Keyboard state | yes, `keyboard.state`: whether the target has found the keyboard and mouse, and its lock lights |
 | Mouse buttons | left, right, middle, back and forward |
 | Mouse | yes, absolute pixels, or relative moves for targets that ignore an absolute mouse |
 | Snapshot | yes, captured with GStreamer as JPEG, which koid turns into PNG unless asked not to |
@@ -95,6 +96,7 @@ answer.
 | `keyboard.media` | `0x03`: report 2, three bytes of media and browser key bits, or report 1, one byte of system key bits (`Power`, `Sleep`, `WakeUp`); each key is sent pressed and then released |
 | `mouse.*` | `0x04`: buttons, a position scaled to 0..4095, and a wheel step of at most 127 |
 | `mouse.*`, with `mouse = "relative"` | `0x05`: buttons, a move of at most 127 on each axis, and a wheel step |
+| `keyboard.state` | `0x01` GET_INFO alone: whether the target has found the USB keyboard and mouse, and its lock lights |
 | `kvm.reset` | `0x0F` RESET, then GET_INFO until the chip answers |
 | `snapshot` | `gst-launch-1.0 v4l2src ! image/jpeg ! multifilesink` |
 
@@ -102,7 +104,7 @@ Every report the chip takes gives the whole state of the keyboard or
 mouse, so koid keeps what is held down with `keyboard.down` and
 `mouse.down` and sends it with every report. `keyboard.type` lets go
 of a held key before typing its character, so that the target sees it
-go down, and holds it again after. `status` says
+go down, and holds it again after. `keyboard.state` and `status` say
 `usb_connected: false` while the target is off or has not found the
 NanoKVM-USB's USB device; keyboard and mouse commands are then accepted
 but go nowhere.
@@ -140,6 +142,15 @@ lights. `video` is null: the MS2130 does not say what the target sends
 without capturing a frame (see [Video](#video)). `capture` is the
 `width` and `height` koid asks the capture device for.
 
+To ask every few seconds whether the target has its keyboard, or for
+its lock lights, use `keyboard.state`, which sends GET_INFO alone and
+is logged only at debug. Before `chip` was remembered, `status` sent
+five commands each time, and a chip asked for `status` every 2 seconds,
+with nothing else going on, stopped answering altogether after about 20
+minutes, at every baud rate and on a freshly opened port, until the
+NanoKVM-USB was replugged. Whether the settings reads were what upset
+it is not known.
+
 ## The chip's settings
 
 `status` has a `chip` object with how the CH9329 is set up, as Sipeed
@@ -166,8 +177,8 @@ set again. `kvm.reset` only restarts the chip, which keeps its settings.
 
 On a running target, `kvm.reset` takes about 0.7 seconds, and the
 target sees the keyboard and mouse unplugged and plugged in again. It
-can take another second or two to find them again, so check `status`
-for `usb_connected` before typing.
+can take another second or two to find them again, so check
+`keyboard.state` for `usb_connected` before typing.
 
 The chip has a few more media key bits than `keyboard.media` names: an
 explorer, screen saver, minimise, record and rewind key. They have no
@@ -235,7 +246,8 @@ still sends frames. They show a flat, very dark grey (7 out of 255 in
 every channel), all identical. So `snapshot` succeeds and returns that
 picture, where the pikvm backend fails with "no video signal". koid
 cannot tell this from a target showing a nearly black screen. Look at
-`status` instead: `usb_connected: false` usually means the target is off.
+`keyboard.state` instead: `usb_connected: false` usually means the target
+is off.
 
 `status` reports `video` as null and the configured `width` and
 `height` as `capture`. The MS2130 does not tell koid the target's own
