@@ -266,6 +266,17 @@ def test_client_over_the_socket(served, backend):
     assert client.snapshot("board").data == FAKE_PNG
 
 
+def test_client_asks_for_the_keyboard_state(served, backend):
+    _daemon, client, _path = served
+    assert client.keyboard_state("board") == {
+        "usb_connected": True, "num_lock": False, "caps_lock": True, "scroll_lock": False,
+    }
+    assert backend.calls == [("keyboard_state",)]
+    backend.capabilities -= {commands.KEYBOARD_STATE}
+    with pytest.raises(Unsupported, match="cannot do keyboard.state"):
+        client.keyboard_state("board")
+
+
 def test_client_raises_matching_errors(served, backend):
     _daemon, client, _path = served
     with pytest.raises(UnknownTarget, match="nobody"):

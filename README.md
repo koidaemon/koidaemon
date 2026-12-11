@@ -118,6 +118,7 @@ koictl status
 koictl keyboard type --enter root
 koictl keyboard press f2
 koictl keyboard press ctrl+alt+delete
+koictl keyboard state
 koictl mouse click --at 640 400 --count 2
 koictl mouse scroll -3
 koictl snapshot screen.png
@@ -188,6 +189,7 @@ koi = Client()
 koi.call("keyboard.type", "pikvm-a", text="root\n")
 koi.call("keyboard.press", "pikvm-a", keys=["ctrl+alt+delete"])
 snapshot = koi.snapshot("pikvm-a")
+state = koi.keyboard_state("pikvm-a")   # cheap enough to poll, unlike status
 ```
 
 ## HTTP API

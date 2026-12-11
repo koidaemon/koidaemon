@@ -119,6 +119,14 @@ def test_client_over_http(api, backend):
         client.call("mouse.move", "board", x=0, y=0)
 
 
+def test_client_asks_for_the_keyboard_state_over_http(api, backend):
+    host, port = api.address
+    client = Client(url="http://%s:%d/" % (host, port), token=TOKEN)
+    backend.capabilities |= {"keyboard.state"}
+    assert client.keyboard_state("board")["caps_lock"] is True
+    assert backend.calls == [("keyboard_state",)]
+
+
 def test_client_with_a_wrong_token(api):
     host, port = api.address
     client = Client(url="http://%s:%d" % (host, port), token="wrong")

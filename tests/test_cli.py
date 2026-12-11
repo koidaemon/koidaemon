@@ -117,6 +117,21 @@ def test_results_are_printed_as_json(socket_path, capsys):
     assert json.loads(capsys.readouterr().out)["inserted"] is False
 
 
+def test_keyboard_state_is_printed_as_json(socket_path, backend, capsys):
+    assert koictl(socket_path, "keyboard", "state") == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "usb_connected": True, "num_lock": False, "caps_lock": True, "scroll_lock": False,
+    }
+    assert backend.calls == [("keyboard_state",)]
+
+
+def test_keyboard_state_is_unsupported_without_the_capability(socket_path, backend, capsys):
+    backend.capabilities -= {commands.KEYBOARD_STATE}
+    assert koictl(socket_path, "keyboard", "state") == cli.EXIT_UNSUPPORTED
+    assert "board (fake) cannot do keyboard.state" in capsys.readouterr().err
+    assert backend.calls == []
+
+
 def test_commands_without_a_result_print_nothing(socket_path, capsys):
     assert koictl(socket_path, "keyboard", "type", "x") == 0
     assert koictl(socket_path, "release") == 0
