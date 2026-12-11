@@ -22,7 +22,7 @@ wait = 30
 backend = "jetkvm"
 url = "http://192.0.2.40"
 
-# A board behind a Radxa Linkr.
+# A board behind a Radxa Linkr; password_file adds USB storage.
 [targets.linkr-a]
 backend = "linkr"
 url = "https://192.0.2.50"
