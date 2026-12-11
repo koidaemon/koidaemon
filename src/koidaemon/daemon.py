@@ -52,7 +52,7 @@ import threading
 import time
 from contextlib import contextmanager
 
-from koidaemon import __version__, commands, images, mjpeg
+from koidaemon import __version__, commands, images
 from koidaemon.backends.base import Backend
 from koidaemon.errors import (BackendError, Busy, InvalidRequest, KoiError, UnknownTarget,
                               Unsupported)
@@ -300,12 +300,12 @@ class Daemon:
         try:
             # frames() gives the newest frame each time, so a client that
             # reads slowly misses frames rather than falling behind.
-            for frame in source.frames(mjpeg.FRAME_TIMEOUT, fps):
+            for frame in source.frames(fps=fps):
                 send_frame(frame)
             if source.running:
-                how = "no frame for %g seconds" % mjpeg.FRAME_TIMEOUT
+                how = "no frame for %g seconds" % source.frame_timeout
                 problem = ("no video frame from %s for %g seconds"
-                           % (target, mjpeg.FRAME_TIMEOUT))
+                           % (target, source.frame_timeout))
             else:
                 how = "the video ended"
                 problem = "the video of %s ended" % target

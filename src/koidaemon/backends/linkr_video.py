@@ -17,6 +17,12 @@ The video mode is the Linkr's own, shared by everyone watching it, and
 the public API's snapshot fails outside the WebRTC mode, so the mode is
 put back when the last viewer leaves, and snapshots come from the
 viewers' frames while anyone watches.
+
+A Linkr's media WebSocket sometimes stops sending: it sends one picture,
+or a few, and then nothing more while the connection stays open.  Its own
+web interface just tells the user to reload the page when this happens.
+LinkrView opens another WebSocket instead, which usually gets the frames
+going again within a few tries.
 """
 
 from __future__ import annotations
@@ -43,8 +49,18 @@ SUBPROTOCOL = "ws-media"
 # How long the Linkr takes to settle after its video mode changes.
 MODE_SETTLE = 0.8
 # How often the reader looks up from waiting for a frame, to see if the
-# video is stopping.
-READ_POLL = 1.0
+# video is stopping, or has stalled.
+READ_POLL = 0.25
+# A Linkr sends 25 to 60 frames a second, even of a still screen, so once
+# they flow, a pause this long (in seconds) means they have stalled.
+STALL = 2.0
+# A new WebSocket can wait this long for its frames to start flowing.  The
+# Linkr may send the last picture it has straight away, but then the new
+# frames took up to 6 seconds to come.
+START = 7.0
+# How long viewers wait for a frame, which allows for a few new
+# WebSockets.
+FRAME_TIMEOUT = 30.0
 
 
 class LinkrMedia:
@@ -63,17 +79,21 @@ class LinkrMedia:
     def _open_media(self) -> bytes:
         """Switch to MJPEG, open the WebSocket and return its first picture."""
         self._use_mjpeg()
+        self._socket = self._connect()
+        return self._first_frame()
+
+    def _connect(self) -> WebSocket:
+        """A new media WebSocket, open."""
         token = self.storage.media_token(OFFER)
-        self._socket = WebSocket(
+        socket = WebSocket(
             "%s?authorization=%s" % (self.media_url, urllib.parse.quote(token, safe="")),
             headers={"Sec-WebSocket-Protocol": SUBPROTOCOL}, tls=self.tls,
             timeout=self.timeout, keep_messages=True)
         try:
-            self._socket.open()
+            socket.open()
         except WebSocketError as error:
-            self._socket = None
             raise BackendError("cannot open the Linkr's video: %s" % error) from error
-        return self._first_frame()
+        return socket
 
     def _use_mjpeg(self) -> None:
         codec = self.storage.video_codec()
@@ -116,12 +136,17 @@ class LinkrMedia:
 class LinkrView(LinkrMedia, FrameSource):
     """The Linkr's frames for everyone watching it."""
 
+    frame_timeout = FRAME_TIMEOUT
+
     def __init__(self, storage: LinkrStorage, url: str, tls, timeout: float,
                  name: str) -> None:
         LinkrMedia.__init__(self, storage, url, tls, timeout)
         FrameSource.__init__(self, name)
         self._reader: threading.Thread | None = None
         self._stopping = threading.Event()
+        # Held while the reader swaps the WebSocket, so that stopping
+        # closes whichever one is open.
+        self._socket_lock = threading.Lock()
 
     def start(self) -> None:
         try:
@@ -134,25 +159,66 @@ class LinkrView(LinkrMedia, FrameSource):
         self._reader.start()
 
     def _read(self) -> None:
+        # The WebSocket start() opened has sent one frame.
+        socket = self._socket
+        opened = last = time.monotonic()
+        frames = 1
         try:
             while not self._stopping.is_set():
-                try:
-                    message = self._socket.receive(timeout=READ_POLL)
-                except WebSocketTimeout:
-                    continue
-                except WebSocketError as error:
-                    if not self._stopping.is_set():
-                        LOG.warning("%s: the Linkr's video stopped: %s", self._name, error)
-                    return
-                if jpeg_size(message) is not None:
+                message = None
+                if socket is not None:
+                    try:
+                        message = socket.receive(timeout=READ_POLL)
+                    except WebSocketTimeout:
+                        pass
+                    except WebSocketError as error:
+                        if not self._stopping.is_set():
+                            LOG.warning("%s: the Linkr's video stopped: %s", self._name, error)
+                        return
+                now = time.monotonic()
+                if message is not None and jpeg_size(message) is not None:
                     self.publish(message)
+                    frames += 1
+                    last = now
+                    continue
+                # The first frame may be an old picture: the frames flow
+                # once a second one has come.
+                if socket is not None and (now - last < STALL if frames >= 2
+                                           else now - opened < START):
+                    continue
+                if socket is not None:
+                    LOG.info("%s: the Linkr's video stalled after %d frames; "
+                             "opening it again", self._name, frames)
+                elif self._stopping.wait(STALL):
+                    return
+                socket = self._reconnect()
+                opened = last = time.monotonic()
+                frames = 0
         finally:
             self.finish()
+
+    def _reconnect(self) -> WebSocket | None:
+        """Swap the media WebSocket for a new one, and return it, or None
+        if the Linkr cannot be reached for now."""
+        with self._socket_lock:
+            self._close_socket()
+        try:
+            socket = self._connect()
+        except BackendError as error:
+            LOG.warning("%s: %s", self._name, error)
+            return None
+        with self._socket_lock:
+            if self._stopping.is_set():
+                socket.close()
+                return None
+            self._socket = socket
+        return socket
 
     def _stop(self) -> None:
         self._stopping.set()
         self.finish()
-        self._close_socket()
+        with self._socket_lock:
+            self._close_socket()
         reader, self._reader = self._reader, None
         if reader is not None and reader is not threading.current_thread():
             reader.join(timeout=10)

@@ -80,7 +80,8 @@ frame koid sends
 
 and then exactly that many bytes, raw: one JPEG. The client stops
 watching by hanging up. If the video ends first, or sends no frame for
-10 seconds, the reply follows the last frame, as a `failed` error. A
+10 seconds (30 for a Linkr, whose video koid opens again when it
+stalls), the reply follows the last frame, as a `failed` error. A
 request koid refuses, such as one for a target with nothing to watch,
 gets its reply straight away and no frames.
 

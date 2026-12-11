@@ -299,6 +299,18 @@ frames a second whatever is asked: koid knows of no frame rate setting
 for its MJPEG. koid still reads every frame, and only sends each viewer
 fewer.
 
+**The Linkr's video stalls.** Now and then a new media WebSocket sends
+one picture, or a few, and then nothing, while the connection stays
+open; on a Linkr running firmware 1.6.0 this happened to a third to a
+half of them. The Linkr's own web interface then tells the user to reload the
+page. koid instead opens another WebSocket, with a new token, when the
+frames stop for 2 seconds, or have not started 7 seconds after the
+WebSocket opened: a new WebSocket may send the last picture the Linkr
+has straight away, but the new frames took up to 6 seconds to come. It
+keeps the video mode as it is and tries until the frames come again, so
+viewers of a Linkr wait 30 seconds for a frame, not 10, before they are
+told the video has stopped.
+
 **The video mode is the Linkr's, not koid's.** It is shared by everyone
 watching the Linkr, so its web interface shows the MJPEG picture while
 anyone watches through koid. The last viewer leaving, koid stopping, or
@@ -316,8 +328,12 @@ Steps 1 to 3 were tried on a Linkr running firmware 1.6.0 in front of a
 ThinkPad T14s Gen 7 at 1920x1080: the first frame came in under four
 seconds, snapshots taken meanwhile came from the frames, and once the
 video stopped the mode was WebRTC again and the public snapshot worked.
-`video.view` itself has only been tried against the fake Linkr the tests
-use.
+`video.view` was tried through koid in front of a Radxa Dragon Q8B at
+1920x1080: about 60 frames a second, with the stalls above, and a new
+WebSocket got the frames going again within a few tries. Once, after
+about 70 media WebSockets in half an hour, the Linkr's web server
+stopped answering, though it still accepted connections and answered
+ping.
 
 ## The Linkr's private API
 
@@ -536,8 +552,7 @@ Not yet tried:
   mouse, and in GNOME with the laptop's panel and HDMI both on, the
   absolute mouse spans the whole desktop: asked for the middle of HDMI,
   the pointer landed 190 pixels from its left edge.
-- `video.view` through koid on a real Linkr, and what happens to the
-  viewers when the target's picture changes size.
+- What happens to the viewers when the target's picture changes size.
 - Why one mount sent straight after an unmount took about 90 seconds to
   reach the target (not seen through koid).
 - Why Debian's testing arm64 live GNOME ISO (a hybrid ISO, 3.6 GB),

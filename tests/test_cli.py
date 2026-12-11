@@ -170,12 +170,13 @@ class TwoFrames:
 
     viewers = 1
     running = False
+    frame_timeout = 10.0
     asked = []
 
     def __init__(self, fps=None):
         self.asked.append(fps)
 
-    def frames(self, timeout, fps=None):
+    def frames(self, timeout=None, fps=None):
         yield b"one"
         yield b"two"
 

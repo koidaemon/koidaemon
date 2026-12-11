@@ -65,6 +65,9 @@ class FrameSource:
     finish(), and stops getting them in _stop().  It starts with one
     viewer, the one who opened it."""
 
+    # How long viewers wait for a frame before giving up on the source.
+    frame_timeout = FRAME_TIMEOUT
+
     def __init__(self, name: str) -> None:
         self._name = name
         self._changed = threading.Condition()
@@ -126,10 +129,13 @@ class FrameSource:
                                    % (self._name, timeout))
             return self._frame
 
-    def frames(self, timeout: float = FRAME_TIMEOUT, fps: int | None = None):
+    def frames(self, timeout: float | None = None, fps: int | None = None):
         """Yield each new frame, until the source stops or none comes
-        within timeout seconds.  With fps, yield at most that many a
-        second, each the newest when its turn comes."""
+        within timeout seconds (frame_timeout by default).  With fps,
+        yield at most that many a second, each the newest when its turn
+        comes."""
+        if timeout is None:
+            timeout = self.frame_timeout
         interval = 1 / fps if fps else 0.0
         seen = 0
         # When the next frame may go, with fps.
