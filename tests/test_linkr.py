@@ -825,3 +825,81 @@ def test_delete_a_described_image_reads_nothing(device, storage_backend):
 def test_eject_with_nothing_mounted(device, storage_backend):
     storage_backend.storage_eject()
     assert ("POST", "/api/storage/unmount", None) not in device.storage_calls
+
+
+# ----------------------------------------------------------------------
+# Watching the video
+# ----------------------------------------------------------------------
+
+import time
+
+
+def wait_until(condition, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.01)
+
+
+def test_viewing_needs_the_password(tmp_path, device, storage_backend):
+    assert commands.VIDEO_VIEW in storage_backend.capabilities
+    assert commands.VIDEO_VIEW not in make_backend(tmp_path, device.url).capabilities
+
+
+def test_viewers_share_the_linkrs_frames(device, storage_backend):
+    first = storage_backend.view_open()
+    second = storage_backend.view_open()
+    assert first is second
+    assert next(first.frames()) == device.media_frames[0]
+    assert device.codec_writes == [1]
+    assert device.media_subprotocols == ["ws-media"]
+    first.release()
+    assert first.running
+    second.release()
+    assert not first.running
+    # The Linkr's video mode goes back with the last viewer.
+    wait_until(lambda: device.codec_writes == [1, 0])
+    storage_backend.view_open().release()
+
+
+def test_snapshots_come_from_the_viewers_frames(device, storage_backend):
+    view = storage_backend.view_open()
+    snapshot = storage_backend.snapshot()
+    assert (snapshot.format, snapshot.width, snapshot.height) == ("jpeg", 1920, 1080)
+    assert snapshot.data == device.media_frames[0]
+    assert device.snapshots == 0
+    view.release()
+    # The public API's snapshots work again once nobody watches.
+    assert storage_backend.snapshot().width == 1920 and device.snapshots == 1
+
+
+def test_a_linkr_already_in_mjpeg_is_left_so(device, storage_backend):
+    device.codec = 1
+    storage_backend.view_open().release()
+    assert device.codec_writes == []
+
+
+def test_a_video_the_linkr_ends_stops_its_viewers(device, storage_backend):
+    device.media_close_after_frames = True
+    view = storage_backend.view_open()
+    assert list(view.frames(timeout=5)) in ([], [device.media_frames[0]])
+    assert not view.running
+    view.release()
+    wait_until(lambda: device.codec_writes == [1, 0])
+
+
+def test_viewing_a_linkr_with_no_picture_fails(tmp_path, device):
+    (tmp_path / "password").write_text(device.password + "\n")
+    backend = make_backend(tmp_path, device.url, password_file="password", timeout=1)
+    device.media_frames = [b"not a jpeg"]
+    with pytest.raises(BackendError, match="no picture"):
+        backend.view_open()
+    # The video mode is put back.
+    assert device.codec_writes == [1, 0]
+
+
+def test_closing_the_backend_stops_the_viewer(device, storage_backend):
+    view = storage_backend.view_open()
+    storage_backend.close()
+    assert not view.running
+    assert device.codec_writes == [1, 0]

@@ -21,6 +21,7 @@ buttons and the size of a wheel step below were found by trying them.
 | Mouse | yes, absolute pixels, or relative moves for targets that ignore an absolute mouse; left, right, middle, back and forward buttons |
 | Snapshot | yes; the Linkr sends JPEG, which koid turns into PNG unless asked not to |
 | USB storage | yes, as a USB stick the target can write to, with the Linkr's password |
+| Video | `video.view`, with the Linkr's password |
 
 ## Configuration
 
@@ -61,7 +62,7 @@ Every request carries `Authorization: token TOKEN`.
 |---|---|
 | `status` | `POST /api/public/control` with a delay of 0, to check the Linkr answers and takes the token (it refuses an empty list of events) |
 | `status`, with `password_file` | also the Linkr's model, serial number and firmware version (`device`), read once with `GET /api/device/info` and `/api/device/version` of the private API the first time USB storage logs in, so that `status` itself never logs in |
-| `snapshot` | `GET /api/public/snapshot` |
+| `snapshot` | `GET /api/public/snapshot`, or the newest frame while anyone watches |
 | `keyboard.type` | `["text", ...]` events of at most 30 characters, with `["delay", 1000]` between them, at most eight to a request |
 | `keyboard.press`, `.down`, `.up` | `["keyboard", code, pressed]`, with browser key codes |
 | `keyboard.media` | the same, with `AudioVolumeUp`, `AudioVolumeDown`, `AudioVolumeMute` and `Power`: the Linkr has no consumer or system control device, but these four are on its keyboard's own page; it accepts other codes, such as `MediaPlayPause` or `WakeUp`, and sends nothing, so koid refuses them |
@@ -227,6 +228,46 @@ and mouse included, so the target sees them disconnect for a couple of
 seconds, and anything held with `keyboard.down` or `mouse.down` is let
 go; koid then counts them as released. koid does not mount again an image
 that is already mounted.
+
+## Watching the video
+
+With `password_file` set, the target has `video.view` (see
+[protocol.md](protocol.md#watching-the-video)). For the first viewer
+koid
+
+1. reads the Linkr's video mode with `GET /api/video/codec`
+   (`{"video_codec": N}`: 0 WebRTC, 1 MJPEG, 2 H.264, 3 H.265) and,
+   unless it is already 1, sets it to 1 with `POST /api/video/codec`
+   and waits 0.8 seconds for it to settle;
+2. asks for a media token with `POST /api/rtc/whep {"offer": "ws_mjpeg"}`,
+   which answers `{"answer": TOKEN, "stream_id": N}`;
+3. opens `wss://LINKR/ws/media?authorization=TOKEN` with the subprotocol
+   `ws-media`, on which the Linkr sends every frame as one JPEG in a
+   binary message, and hands each to the viewers as it is.
+
+It fails if the Linkr sends no picture within `timeout` seconds, for one
+when the target sends no video. Everyone watching shares the one media
+WebSocket.
+
+**The video mode is the Linkr's, not koid's.** It is shared by everyone
+watching the Linkr, so its web interface shows the MJPEG picture while
+anyone watches through koid. The last viewer leaving, koid stopping, or
+the Linkr ending the video by itself put back the mode the Linkr was in.
+If koid is killed while someone watches, the Linkr stays in MJPEG, and
+the public API's snapshots fail until its video mode is set back in its
+web interface.
+
+**Snapshots come from the viewers' frames.** The public API's snapshot
+answers "snapshot failed" in any mode but WebRTC, so while anyone
+watches, `snapshot` gives the newest frame instead. The keyboard and
+mouse are not affected.
+
+Steps 1 to 3 were tried on a Linkr running firmware 1.6.0 in front of a
+ThinkPad T14s Gen 7 at 1920x1080: the first frame came in under four
+seconds, snapshots taken meanwhile came from the frames, and once the
+video stopped the mode was WebRTC again and the public snapshot worked.
+`video.view` itself has only been tried against the fake Linkr the tests
+use.
 
 ## The Linkr's private API
 
@@ -402,6 +443,8 @@ Not yet tried:
   mouse, and in GNOME with the laptop's panel and HDMI both on, the
   absolute mouse spans the whole desktop: asked for the middle of HDMI,
   the pointer landed 190 pixels from its left edge.
+- `video.view` through koid on a real Linkr, and what happens to the
+  viewers when the target's picture changes size.
 - `keep_images` on a real Linkr; `storage.delete` of a stored image was
   tried only with an 8 MiB upload, on 1.6.0.
 - Why one mount sent straight after an unmount took about 90 seconds to

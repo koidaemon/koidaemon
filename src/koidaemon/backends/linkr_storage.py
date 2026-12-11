@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MIT
 
-"""The Radxa Linkr's disk images, through the API its web interface uses.
+"""The Radxa Linkr's disk images and video mode, through the API its web
+interface uses.
 
 None of this is documented by Radxa; it was read from the web interface a
 Linkr running firmware 1.6.0 serves, and tried on one.  See docs/linkr.md.
@@ -10,7 +11,9 @@ Linkr running firmware 1.6.0 serves, and tried on one.  See docs/linkr.md.
 The API needs a login with the Linkr's own user and password, not the
 access token the public API takes.  Images are listed, mounted, unmounted
 and deleted over HTTP, and uploaded in chunks as protobuf messages over
-the Linkr's WebSocket.
+the Linkr's WebSocket.  The same login switches the Linkr's video mode
+and hands out tokens for its media WebSocket (see
+koidaemon.backends.linkr_video).
 """
 
 from __future__ import annotations
@@ -263,6 +266,26 @@ class LinkrStorage:
             "serial": info.get("sn"),
             "firmware": version.get("version"),
         }
+
+    # -- Video, which takes the same login --------------------------------
+
+    def video_codec(self) -> int:
+        """The Linkr's video mode: 0 WebRTC, 1 MJPEG, 2 H.264, 3 H.265."""
+        codec = self._call("GET", "/api/video/codec").get("video_codec")
+        if not isinstance(codec, int):
+            raise BackendError("%s did not say what video mode it is in" % self.url)
+        return codec
+
+    def set_video_codec(self, codec: int) -> None:
+        """Change the video mode, which is the Linkr's, not one viewer's."""
+        self._call("POST", "/api/video/codec", {"video_codec": codec})
+
+    def media_token(self, offer: str) -> str:
+        """A short-lived token for the media WebSocket, for this offer."""
+        answer = self._call("POST", "/api/rtc/whep", {"offer": offer}).get("answer")
+        if not isinstance(answer, str) or not answer:
+            raise BackendError("%s sent no token for its video" % self.url)
+        return answer
 
     # -- Upload ----------------------------------------------------------
 
