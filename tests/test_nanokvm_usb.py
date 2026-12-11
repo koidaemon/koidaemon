@@ -561,3 +561,77 @@ def test_snapshot_without_permission(tmp_path, gst):
     backend = make_backend(tmp_path, "/dev/null", gst_launch=str(gst))
     with pytest.raises(BackendError, match="permission denied"):
         backend.snapshot()
+
+
+# ----------------------------------------------------------------------
+# Watching the video
+# ----------------------------------------------------------------------
+
+# A GStreamer that writes JPEG frames as multipart output until stopped.
+FAKE_GST_VIEW = """
+import sys, time
+open(%r + "/args", "w").write(" ".join(sys.argv[1:]))
+frame = open(%r, "rb").read()
+while True:
+    sys.stdout.buffer.write(b"\\r\\n--koid\\r\\nContent-Type: image/jpeg\\r\\n"
+                            b"Content-Length: %%d\\r\\n\\r\\n%%s" %% (len(frame), frame))
+    sys.stdout.buffer.flush()
+    time.sleep(0.01)
+"""
+
+
+@pytest.fixture
+def viewing_backend(tmp_path):
+    (tmp_path / "frame.jpg").write_bytes(make_jpeg(1280, 720))
+    path = tmp_path / "gst-view"
+    path.write_text("#!%s\n%s" % (sys.executable,
+                                   FAKE_GST_VIEW % (str(tmp_path), str(tmp_path / "frame.jpg"))))
+    path.chmod(0o755)
+    (tmp_path / "video0").write_bytes(b"")
+    backend = make_backend(tmp_path, "/dev/null", gst_launch=str(path), width=1280, height=720,
+                           timeout=5)
+    yield backend
+    backend.close()
+
+
+def test_viewing_is_a_capability(tmp_path):
+    assert "video.view" in make_backend(tmp_path, "/dev/null").capabilities
+
+
+def test_viewers_share_one_gstreamer(tmp_path, viewing_backend):
+    first = viewing_backend.view_open()
+    second = viewing_backend.view_open()
+    assert first is second
+    assert next(first.frames()) == make_jpeg(1280, 720)
+    assert (tmp_path / "args").read_text() == (
+        "-q v4l2src device=%s ! image/jpeg,width=1280,height=720 "
+        "! multipartmux boundary=koid ! fdsink fd=1" % (tmp_path / "video0"))
+    first.release()
+    assert first.running
+    second.release()
+    assert not first.running
+    # The next viewer starts it again.
+    third = viewing_backend.view_open()
+    assert third is not first
+    third.release()
+
+
+def test_snapshot_comes_from_the_frames_while_viewing(viewing_backend):
+    source = viewing_backend.view_open()
+    snapshot = viewing_backend.snapshot()
+    assert (snapshot.format, snapshot.width, snapshot.height) == ("jpeg", 1280, 720)
+    assert snapshot.data == make_jpeg(1280, 720)
+    source.release()
+
+
+def test_closing_the_backend_stops_the_viewers_video(viewing_backend):
+    source = viewing_backend.view_open()
+    viewing_backend.close()
+    assert not source.running
+
+
+def test_view_open_without_gstreamer(tmp_path):
+    (tmp_path / "video0").write_bytes(b"")
+    backend = make_backend(tmp_path, "/dev/null", gst_launch=str(tmp_path / "missing"))
+    with pytest.raises(BackendError, match="cannot run"):
+        backend.view_open()
