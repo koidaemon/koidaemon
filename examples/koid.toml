@@ -22,6 +22,12 @@ wait = 30
 backend = "jetkvm"
 url = "http://192.0.2.40"
 
+# A board behind a NanoKVM-USB plugged into this machine.
+[targets.nanokvm-usb-a]
+backend = "nanokvm-usb"
+serial = "/dev/serial/by-id/usb-1a86_USB_Single_Serial_XXXXXXXXXX-if00"
+video = "/dev/v4l/by-id/usb-MACROSILICON_USB3_Video_XXXXXXXX-video-index0"
+
 # A board behind a PiKVM.
 [targets.pikvm-a]
 backend = "pikvm"

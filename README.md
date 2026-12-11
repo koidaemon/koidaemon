@@ -20,6 +20,7 @@ or a serial line, are meant to be supported too.
 |---|---|---|---|---|---|---|
 | [`dummy`](docs/dummy.md) | none: a pretend KVM for trying koid | yes | yes | PNG | yes | yes |
 | [`jetkvm`](docs/jetkvm.md) | JetKVM | yes | yes | PNG (koid decodes H.264) | yes, read-only | yes |
+| [`nanokvm-usb`](docs/nanokvm-usb.md) | Sipeed NanoKVM-USB, plugged into koid's machine | yes | yes | JPEG | no | no |
 | [`pikvm`](docs/pikvm.md) | PiKVM, and devices running its kvmd | yes | yes | JPEG | yes | yes |
 | [`raritan-legacy`](docs/raritan-legacy.md) | first-generation Raritan Dominion KX | yes | yes | PNG | no | no |
 
@@ -35,6 +36,12 @@ What has been tested on real hardware so far:
   console; mouse moves were accepted but not seen, and mouse clicks and
   scrolling were tried only against a fake JetKVM. See
   [docs/jetkvm.md](docs/jetkvm.md).
+- **nanokvm-usb:** snapshots and the keyboard, on a NanoKVM-USB in
+  front of a Radxa Dragon Q8B in its UEFI menus and shell; every
+  command it has, in front of a Qualcomm RB3gen2 running GNOME at several
+  resolutions; and the keyboard and relative mouse in ThinkPad Setup on
+  a ThinkPad T14s Gen 7, which ignores the absolute mouse. See
+  [docs/nanokvm-usb.md](docs/nanokvm-usb.md).
 - **pikvm:** every command, on a PiKVM V4 Mini with kvmd 4.61 and a
   board with a 1920x1080 Linux console. See [docs/pikvm.md](docs/pikvm.md)
   for how a target sees the USB drive.
@@ -55,6 +62,9 @@ handshake, and Pillow, to convert snapshots between formats.
 
 The jetkvm backend also needs aiortc and PyAV, for WebRTC:
 `.venv/bin/pip install '.[jetkvm]'`.
+
+The nanokvm-usb backend also needs GStreamer's `gst-launch-1.0` and
+its V4L2 source; see [docs/nanokvm-usb.md](docs/nanokvm-usb.md).
 
 ## Configure
 
@@ -224,7 +234,8 @@ certificate for HTTPS.
 No KVM is needed. The tests run the daemon, the HTTP API and koictl for
 real, against a recording backend; the pikvm backend against a fake kvmd;
 the jetkvm backend against a fake JetKVM, over real WebRTC, when aiortc
-and PyAV are installed;
+and PyAV are installed; the nanokvm-usb backend against a fake CH9329 on
+a pseudo-terminal;
 and the raritan-legacy backend against a fake switch, with protocol values
 recorded from Raritan's own client talking to a real one.
 
