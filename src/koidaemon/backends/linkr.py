@@ -10,12 +10,24 @@ authenticated with an access token in an "Authorization: token ..."
 header, GET /api/public/snapshot for a JPEG of the screen and POST
 /api/public/control with a list of keyboard, mouse and text events.
 
+The public API has nothing for the Linkr's virtual media, so disk images
+go through the API its web interface uses (koidaemon.backends.
+linkr_storage), which needs the Linkr's own user and password.  Without
+password_file there is no USB storage.
+
+Every image a Linkr presents is writable, so by default koid deletes its
+copy of an image on eject and release, and uploads it afresh on insert;
+keep_images keeps them, at the risk of presenting what a target wrote.
+
 Configuration:
 
     [targets.linkr-a]
     backend = "linkr"
     url = "https://linkr.lab"
     token_file = "/run/secrets/linkr"   # an access token, radxa_linkr_...
+    user = "admin"                      # optional; for USB storage
+    password_file = "/run/secrets/linkr-password"   # optional; ditto
+    keep_images = false                 # optional; reuse uploaded images
     ca_file = "linkr.pem"               # optional; trust this certificate
     verify_tls = true                   # optional; false skips the check
     timeout = 30                        # optional; seconds per request
@@ -35,8 +47,10 @@ import urllib.parse
 
 from koidaemon import commands, keys, tls
 from koidaemon.backends.base import Backend, Settings, Snapshot
+from koidaemon.backends.linkr_storage import INCOMPLETE, LinkrStorage
 from koidaemon.errors import BackendError, ConfigError, InvalidRequest, Unsupported
 from koidaemon.images import jpeg_size
+from koidaemon.uploads import IMAGE_PREFIX, DiskImage, image_name
 
 LOG = logging.getLogger(__name__)
 
@@ -123,6 +137,9 @@ class LinkrBackend(Backend):
             raise ConfigError("target %r: url must start with https:// or http://" % target)
         self.token = settings.get_password("token_file")
         self.timeout = settings.get_float("timeout", 30.0)
+        user = settings.get_str("user", "admin")
+        password = settings.get_password("password_file", None)
+        self.keep_images = settings.get_bool("keep_images", False)
         ca_file = settings.get_path("ca_file", None)
         verify_tls = settings.get_bool("verify_tls", True)
         self.mouse_mode = settings.get_str("mouse", "absolute")
@@ -135,8 +152,10 @@ class LinkrBackend(Backend):
             raise ConfigError("target %r: mouse_step must be from 1 to %d"
                               % (target, MAX_MOUSE_STEP))
         if self.url.startswith("http://"):
-            LOG.warning("%s: %s is plain http, so the Linkr's access token goes in clear",
-                        target, self.url)
+            secrets = ("access token and password hash go" if password is not None
+                       else "access token goes")
+            LOG.warning("%s: %s is plain http, so the Linkr's %s in clear",
+                        target, self.url, secrets)
         self._tls = tls.client_context(ca_file, verify_tls)
         # One connection to the public API, kept open: a TLS handshake with
         # a Linkr takes about 0.7 seconds (its key is 4096-bit RSA), which
@@ -146,6 +165,16 @@ class LinkrBackend(Backend):
         self._http_lock = threading.Lock()
         # When the latest requests went, to keep under RATE_REQUESTS.
         self._sent: collections.deque[float] = collections.deque()
+        # Disk images need the Linkr's own login, so only with a password.
+        self.storage: LinkrStorage | None = None
+        if password is not None:
+            self.storage = LinkrStorage(self.url, user, password, self._tls, self.timeout)
+            self.capabilities = self.capabilities | {commands.STORAGE_STICK}
+        # The Linkr's model, serial number and firmware, read once with the
+        # login the images take, so that status needs no login.
+        self._device: dict | None = None
+        # The image koid mounted, while it is mounted.
+        self._inserted: str | None = None
         # The last screen size seen in a snapshot, to place the pointer.
         self._screen: tuple[int, int] | None = None
         # Every mouse event says the buttons held and, when absolute,
@@ -168,7 +197,7 @@ class LinkrBackend(Backend):
 
     @property
     def holding(self) -> bool:
-        return bool(self._held_keys or self._buttons)
+        return bool(self._held_keys or self._buttons or self._inserted)
 
     def release(self) -> None:
         if self._held_keys:
@@ -178,6 +207,8 @@ class LinkrBackend(Backend):
         if self._buttons:
             self._buttons = 0
             self._paced_control([self._mouse_event()])
+        if self._inserted:
+            self.storage_eject()
 
     def close(self) -> None:
         with self._http_lock:
@@ -310,7 +341,10 @@ class LinkrBackend(Backend):
         self._control([["delay", 0]])
         # The size of the last snapshot may be out of date, and the Linkr
         # cannot say what it captures without taking another.
-        return {"online": True, "video": None}
+        status = {"online": True, "video": None}
+        if self._device is not None:
+            status["device"] = self._device
+        return status
 
     def snapshot(self) -> Snapshot:
         data = self._call("GET", "snapshot")
@@ -458,6 +492,127 @@ class LinkrBackend(Backend):
             events.append(self._mouse_event(-step))
             remaining -= step
         self._paced_control(events)
+
+    # ------------------------------------------------------------------
+    # USB storage
+    # ------------------------------------------------------------------
+
+    def _storage(self) -> LinkrStorage:
+        if self.storage is None:
+            raise Unsupported("USB storage on a Linkr needs its password_file")
+        storage = self.storage
+        if self._device is None:
+            # Read once, with the login the images take anyway, so that
+            # status can say what the Linkr is without a login of its own.
+            # Only reported: not worth failing a command over.
+            try:
+                self._device = storage.device()
+            except BackendError as error:
+                LOG.warning("%s: cannot tell what the Linkr is: %s", self.target, error)
+        return storage
+
+    def _replugged(self) -> None:
+        """Mounting or unmounting re-plugs the Linkr's whole USB device, so
+        the target lets go of any key or button held."""
+        self._held_keys.clear()
+        self._buttons = 0
+
+    def storage_insert(self, image: DiskImage, mode: str, writable: bool) -> dict:
+        storage = self._storage()
+        if mode != "stick":
+            raise Unsupported("a Linkr presents images only as a USB stick")
+        if not writable:
+            raise InvalidRequest("a Linkr cannot present an image read-only: the target "
+                                 "can always write to it; insert it as writable "
+                                 "(koictl storage insert --writable)")
+        if storage.mass_storage() is False:
+            # The Linkr would only refuse to mount it once it is uploaded.
+            raise BackendError("%s has mass storage turned off: turn on \"Virtual CD-ROM "
+                               "and disk\" in its web interface, under Advanced settings, "
+                               "USB gadget, then save and apply" % self.url)
+
+        name = image_name(image.name, image.digest())
+        stored, mounted = storage.images()
+        sizes = {entry.get("name"): entry.get("size") for entry in stored}
+        presented = mounted == name and self._inserted == name
+        if sizes.get(name) == image.size and not self.keep_images and not presented:
+            # Every Linkr image is writable, so a whole copy left from
+            # before may hold what a target wrote to it: start clean.  An
+            # upload that stopped part way was never presented, so it is
+            # carried on from, and one koid presents now is left alone,
+            # as the target holding it is the one that wrote to it.
+            LOG.info("%s: deleting %s, left from before, to upload it afresh",
+                     self.target, name)
+            if mounted == name:
+                storage.unmount()
+                mounted = ""
+                self._replugged()
+            storage.delete(name)
+            sizes.pop(name)
+        if sizes.get(name) != image.size:
+            # The name carries the image's SHA-256, so a different size
+            # is an upload that stopped part way; the Linkr says where to
+            # carry on from.
+            free = storage.free_space() + (sizes.get(name) or 0)
+            if image.size > free:
+                raise BackendError("the Linkr has %d bytes free, not enough for %s (%d bytes)"
+                                   % (free, image.name, image.size))
+            storage.upload(image, name)
+            stored, mounted = storage.images()
+            if not any(entry.get("name") == name and entry.get("size") == image.size
+                       for entry in stored):
+                raise BackendError("the Linkr did not list %s after it was uploaded" % name)
+
+        if mounted != name:
+            if mounted:
+                storage.unmount()
+            storage.mount(name)
+            self._replugged()
+        self._inserted = name
+        status = self.storage_status()
+        if status["image"] != name:
+            raise BackendError("the Linkr did not mount %s" % name)
+        return status
+
+    def storage_eject(self) -> None:
+        storage = self._storage()
+        _stored, mounted = storage.images()
+        if mounted:
+            storage.unmount()
+            self._replugged()
+            if mounted.startswith(IMAGE_PREFIX) and not self.keep_images:
+                # The target may have written to it, so it is not what its
+                # name says any more.  Only koid's own images are deleted.
+                storage.delete(mounted)
+        self._inserted = None
+
+    def storage_delete(self, image: DiskImage) -> dict:
+        storage = self._storage()
+        name = image_name(image.name, image.digest())
+        stored, mounted = storage.images()
+        md5s = {entry.get("name"): entry.get("md5") or "" for entry in stored}
+        # An upload that stopped part way is listed under its own name.
+        found = [each for each in (name, name + INCOMPLETE) if each in md5s]
+        if mounted in found:
+            storage.unmount()
+            self._replugged()
+            self._inserted = None
+        for each in found:
+            storage.delete(each, md5s[each])
+        return {"deleted": bool(found)}
+
+    def storage_status(self) -> dict:
+        _stored, mounted = self._storage().images()
+        if self._inserted and mounted != self._inserted:
+            # Someone unmounted it, on the Linkr's own web page.
+            self._inserted = None
+        return {
+            "inserted": bool(mounted),
+            "image": mounted or None,
+            # The Linkr has no other way to present an image.
+            "mode": "stick",
+            "writable": True,
+        }
 
 
 def _web_code(usage: int) -> str:

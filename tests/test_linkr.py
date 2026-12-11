@@ -430,3 +430,398 @@ def test_relative_click_and_scroll(device, relative):
         [["mouse_rel", 1, 0, 0, 0, 0], ["mouse_rel", 0, 0, 0, 0, 0]],
         [["mouse_rel", 0, 0, 0, -2, 0]],
     ]
+
+# ----------------------------------------------------------------------
+# USB storage
+# ----------------------------------------------------------------------
+
+import hashlib
+import io
+
+from koidaemon import commands
+from koidaemon.backends import linkr_storage
+from koidaemon.uploads import LocalImage, PushedImage, image_name
+
+
+def test_protobuf_round_trip():
+    message = linkr_storage.encode([(1, 8), (2, "jwt"), (3, 0), (20, linkr_storage.encode(
+        [(4, 300), (5, b"\x00\xff")]))])
+    fields = linkr_storage.decode(message)
+    assert fields[1] == 8 and fields[2] == b"jwt" and 3 not in fields
+    assert linkr_storage.decode(fields[20]) == {4: 300, 5: b"\x00\xff"}
+
+
+def test_protobuf_cut_short():
+    with pytest.raises(ValueError):
+        linkr_storage.decode(linkr_storage.encode([(2, "hello")])[:-1])
+
+
+def test_password_hash():
+    # As Radxa's harness-linkr hashes it.
+    assert linkr_storage.hash_password("pw") == hashlib.sha256(
+        b"RADXA_FIXED_SALT_v1pw").hexdigest()
+
+
+@pytest.fixture
+def storage_backend(tmp_path, device):
+    (tmp_path / "password").write_text(device.password + "\n")
+    return make_backend(tmp_path, device.url, password_file="password")
+
+
+def local_image(tmp_path, size, name="disk.img") -> LocalImage:
+    path = tmp_path / name
+    path.write_bytes(bytes(index % 251 for index in range(size)))
+    return LocalImage(path)
+
+
+def stored_name(image) -> str:
+    return image_name(image.name, image.digest())
+
+
+@pytest.fixture
+def small_chunks(monkeypatch):
+    monkeypatch.setattr(linkr_storage, "CHUNK_SIZE", 1000)
+
+
+def test_status_says_what_the_linkr_is_once_storage_has_logged_in(device, storage_backend):
+    # status itself never logs in, to stay cheap.
+    assert "device" not in storage_backend.status()
+    assert device.logins == 0
+    storage_backend.storage_status()
+    calls = len(device.storage_calls)
+    assert storage_backend.status()["device"] == {
+        "model": "Radxa Linkr", "serial": "5980169cce5397d5", "firmware": "1.0.0"}
+    # Read once, and remembered.
+    storage_backend.storage_status()
+    storage_backend.status()
+    assert len([call for call in device.storage_calls[calls:]
+                if call[1].startswith("/api/device/")]) == 0
+
+
+def test_status_without_the_password_says_nothing_of_the_linkr(backend):
+    assert "device" not in backend.status()
+
+
+def test_status_survives_a_wrong_password(tmp_path, device):
+    (tmp_path / "password").write_text("wrong\n")
+    backend = make_backend(tmp_path, device.url, password_file="password")
+    with pytest.raises(BackendError):
+        backend.storage_status()
+    status = backend.status()
+    assert status["online"] is True
+    assert "device" not in status
+
+
+def test_no_storage_without_a_password(backend):
+    assert commands.STORAGE_STICK not in backend.capabilities
+    with pytest.raises(Unsupported, match="password_file"):
+        backend.storage_status()
+
+
+def test_storage_capability(storage_backend):
+    assert storage_backend.capabilities >= {commands.STORAGE_STICK}
+    assert commands.STORAGE_CDROM not in storage_backend.capabilities
+
+
+def test_unreadable_password_file(tmp_path, device):
+    with pytest.raises(ConfigError, match="cannot read"):
+        make_backend(tmp_path, device.url, password_file="missing")
+
+
+def test_wrong_password(tmp_path, device):
+    (tmp_path / "password").write_text("wrong\n")
+    backend = make_backend(tmp_path, device.url, password_file="password")
+    with pytest.raises(BackendError, match="password incorrect"):
+        backend.storage_status()
+
+
+def test_insert_uploads_and_mounts(tmp_path, device, storage_backend, small_chunks):
+    image = local_image(tmp_path, 2500)
+    status = storage_backend.storage_insert(image, "stick", True)
+    name = stored_name(image)
+    assert status == {"inserted": True, "image": name, "mode": "stick", "writable": True}
+    assert device.images[name] == image.path.read_bytes()
+    assert device.mounted == name
+    chunks = [m["request"][4] if 4 in m["request"] else 0
+              for m in device.ws_messages if m["type"] == linkr_storage.UPLOAD_CHUNK]
+    assert chunks == [0, 1, 2]
+    start = device.ws_messages[0]["request"]
+    assert start[3].decode() == hashlib.md5(image.path.read_bytes()).hexdigest()
+    assert start[4] == 2500 and start[5] == 3
+    assert name.startswith("koid-" + image.digest()[:12])
+
+
+@pytest.mark.parametrize("mass_storage", [None, True])
+def test_insert_with_mass_storage_on_or_unknown(tmp_path, device, storage_backend,
+                                                mass_storage):
+    # Before firmware 1.8.0 there is no /api/usb/status, and mass storage
+    # was always on.
+    device.mass_storage = mass_storage
+    image = local_image(tmp_path, 100)
+    assert storage_backend.storage_insert(image, "stick", True)["inserted"] is True
+    assert device.mounted == stored_name(image)
+
+
+def test_insert_with_mass_storage_off_is_refused_before_uploading(tmp_path, device,
+                                                                  storage_backend):
+    device.mass_storage = False
+    with pytest.raises(BackendError, match="Virtual CD-ROM and disk"):
+        storage_backend.storage_insert(local_image(tmp_path, 100), "stick", True)
+    assert device.ws_messages == []
+    assert device.images == {}
+    assert ("POST", "/api/storage/mount") not in [
+        (method, path) for method, path, _ in device.storage_calls]
+
+
+def test_insert_reports_progress(tmp_path, device, storage_backend, small_chunks):
+    image = local_image(tmp_path, 2500)
+    heard = []
+    image.progress = lambda done, total: heard.append((done, total))
+    storage_backend.storage_insert(image, "stick", True)
+    assert heard == [(0, 2500), (1000, 2500), (2000, 2500), (2500, 2500)]
+
+
+def test_progress_starts_where_an_upload_carries_on(tmp_path, device, storage_backend,
+                                                    small_chunks):
+    image = local_image(tmp_path, 2500)
+    device.partial[stored_name(image)] = {0: image.path.read_bytes()[:1000]}
+    heard = []
+    image.progress = lambda done, total: heard.append(done)
+    storage_backend.storage_insert(image, "stick", True)
+    assert heard == [1000, 2000, 2500]
+
+
+def test_eject_deletes_the_image(tmp_path, device, storage_backend):
+    image = local_image(tmp_path, 100)
+    storage_backend.storage_insert(image, "stick", True)
+    assert storage_backend.holding
+    storage_backend.storage_eject()
+    assert not storage_backend.holding
+    # The target could write to it, so it is not used again.
+    assert stored_name(image) not in device.images
+
+
+def test_eject_leaves_images_koid_did_not_upload(device, storage_backend):
+    device.images["other.iso"] = b"x"
+    device.mounted = "other.iso"
+    storage_backend.storage_eject()
+    assert device.mounted == "" and list(device.images) == ["other.iso"]
+
+
+def test_insert_uploads_a_copy_left_from_before_afresh(tmp_path, device, storage_backend):
+    image = local_image(tmp_path, 100)
+    # As a koid stopped before it could eject would leave it, written to.
+    device.images[stored_name(image)] = b"w" * 100
+    storage_backend.storage_insert(image, "stick", True)
+    assert device.images[stored_name(image)] == image.path.read_bytes()
+    assert any(m["type"] == linkr_storage.UPLOAD_START for m in device.ws_messages)
+
+
+def test_release_ejects_and_deletes_the_image(tmp_path, device, storage_backend):
+    image = local_image(tmp_path, 100)
+    storage_backend.storage_insert(image, "stick", True)
+    storage_backend.release()
+    assert not storage_backend.holding
+    assert device.mounted == ""
+    assert stored_name(image) not in device.images
+
+
+def test_keep_images(tmp_path, device):
+    (tmp_path / "password").write_text(device.password + "\n")
+    backend = make_backend(tmp_path, device.url, password_file="password", keep_images=True)
+    image = local_image(tmp_path, 100)
+    backend.storage_insert(image, "stick", True)
+    backend.storage_eject()
+    assert stored_name(image) in device.images
+    device.ws_messages.clear()
+    backend.storage_insert(image, "stick", True)
+    assert device.ws_messages == []
+    assert device.mounted == stored_name(image)
+
+
+def test_mounting_lets_go_of_what_was_held(tmp_path, device, storage_backend):
+    storage_backend.key_down(keys.usage_for_name("shift"))
+    storage_backend.storage_insert(local_image(tmp_path, 100), "stick", True)
+    # Mounting re-plugs the Linkr's keyboard, so the target let go of it.
+    storage_backend.storage_eject()
+    assert not storage_backend.holding
+
+
+def test_an_image_unmounted_elsewhere_is_no_longer_held(tmp_path, device, storage_backend):
+    storage_backend.storage_insert(local_image(tmp_path, 100), "stick", True)
+    device.mounted = ""
+    storage_backend.storage_status()
+    assert not storage_backend.holding
+
+
+def test_insert_unmounts_another_image_first(tmp_path, device, storage_backend):
+    device.images["other.iso"] = b"x"
+    device.mounted = "other.iso"
+    image = local_image(tmp_path, 100)
+    storage_backend.storage_insert(image, "stick", True)
+    calls = [(method, path) for method, path, _ in device.storage_calls]
+    assert ("POST", "/api/storage/unmount") in calls
+    assert calls.index(("POST", "/api/storage/unmount")) < calls.index(
+        ("POST", "/api/storage/mount"))
+    assert device.mounted == stored_name(image)
+
+
+def test_insert_the_mounted_image_again(tmp_path, device, storage_backend):
+    image = local_image(tmp_path, 100)
+    storage_backend.storage_insert(image, "stick", True)
+    device.storage_calls.clear()
+    storage_backend.storage_insert(image, "stick", True)
+    # Re-plugging the Linkr's USB gadget for nothing would drop the keyboard.
+    assert not [call for call in device.storage_calls if call[0] == "POST"]
+
+
+def test_insert_read_only_is_refused(tmp_path, device, storage_backend):
+    with pytest.raises(InvalidRequest, match="--writable"):
+        storage_backend.storage_insert(local_image(tmp_path, 100), "stick", False)
+    assert device.images == {}
+
+
+def test_insert_as_a_cd_is_refused(tmp_path, storage_backend):
+    with pytest.raises(Unsupported, match="USB stick"):
+        storage_backend.storage_insert(local_image(tmp_path, 100), "cdrom", False)
+
+
+def test_insert_a_pushed_image(tmp_path, device, storage_backend, small_chunks):
+    data = bytes(range(256)) * 9
+    digest = hashlib.sha256(data).hexdigest()
+    image = PushedImage("pushed.img", len(data), digest, lambda size: io.BytesIO(data))
+    storage_backend.storage_insert(image, "stick", True)
+    assert device.images[image_name("pushed.img", digest)] == data
+
+
+def test_insert_a_pushed_image_that_is_not_what_it_said(tmp_path, device, storage_backend):
+    data = b"a" * 100
+    image = PushedImage("pushed.img", len(data), "0" * 64, lambda size: io.BytesIO(data))
+    with pytest.raises(Exception, match="SHA-256"):
+        storage_backend.storage_insert(image, "stick", True)
+    assert device.images == {} and device.ws_messages == []
+
+
+def test_upload_carries_on_after_the_token_expires(tmp_path, device, storage_backend,
+                                                   small_chunks):
+    device.expire_after_chunks = 2
+    image = local_image(tmp_path, 4500)
+    storage_backend.storage_insert(image, "stick", True)
+    assert device.images[stored_name(image)] == image.path.read_bytes()
+    chunks = [m["request"].get(4, 0) for m in device.ws_messages
+              if m["type"] == linkr_storage.UPLOAD_CHUNK]
+    # Two chunks, a refused third, then the rest after logging in again.
+    assert chunks == [0, 1, 2, 2, 3, 4]
+    assert device.logins == 2
+
+
+def test_upload_with_no_space(tmp_path, device, storage_backend):
+    device.no_space = True
+    with pytest.raises(BackendError, match="no space"):
+        storage_backend.storage_insert(local_image(tmp_path, 100), "stick", True)
+
+
+def test_image_bigger_than_the_free_space(tmp_path, device, storage_backend):
+    device.space = 50
+    with pytest.raises(BackendError, match="50 bytes free"):
+        storage_backend.storage_insert(local_image(tmp_path, 100), "stick", True)
+    assert device.ws_messages == []
+
+
+@pytest.fixture
+def impatient_backend(tmp_path, device, monkeypatch):
+    (tmp_path / "password").write_text(device.password + "\n")
+    monkeypatch.setattr(linkr_storage, "END_WAIT", 0.3)
+    monkeypatch.setattr(linkr_storage, "CHUNK_WAIT", 0.3)
+    return make_backend(tmp_path, device.url, password_file="password", timeout=0.3)
+
+
+def test_a_stalled_upload_says_how_far_it_got(tmp_path, device, impatient_backend,
+                                              small_chunks):
+    device.stall_at_chunk = 3
+    with pytest.raises(BackendError) as raised:
+        impatient_backend.storage_insert(local_image(tmp_path, 4500), "stick", True)
+    message = str(raised.value)
+    assert "broke off at chunk 3 of 5 (0 MB of 0 MB)" in message
+    assert "sent nothing for 0.3 seconds" in message
+    assert "the Linkr has 10240 MB free" in message
+
+
+def test_a_stalled_upload_says_where_it_carried_on_from(tmp_path, device, impatient_backend,
+                                                        small_chunks):
+    image = local_image(tmp_path, 4500)
+    device.partial[stored_name(image)] = {0: b"x" * 1000, 1: b"x" * 1000}
+    device.stall_at_chunk = 3
+    with pytest.raises(BackendError, match="at chunk 3 of 5 .*carried on from chunk 2"):
+        impatient_backend.storage_insert(image, "stick", True)
+
+
+def test_a_slow_chunk_is_waited_for_longer_than_the_timeout(tmp_path, device, monkeypatch,
+                                                           small_chunks):
+    (tmp_path / "password").write_text(device.password + "\n")
+    monkeypatch.setattr(linkr_storage, "CHUNK_WAIT", 2.0)
+    backend = make_backend(tmp_path, device.url, password_file="password", timeout=0.2)
+    device.chunk_delay = 0.4
+    image = local_image(tmp_path, 1500)
+    backend.storage_insert(image, "stick", True)
+    assert device.images[stored_name(image)] == image.path.read_bytes()
+
+
+def test_an_upload_that_stalls_once_every_chunk_is_in(tmp_path, device, impatient_backend,
+                                                     small_chunks):
+    device.stall_at_end = True
+    with pytest.raises(BackendError, match="all 5 chunks sent, while the Linkr checked"):
+        impatient_backend.storage_insert(local_image(tmp_path, 4500), "stick", True)
+
+
+def test_login_again_when_the_token_expires(device, storage_backend):
+    storage_backend.storage_status()
+    device.expire_tokens()
+    assert storage_backend.storage_status()["inserted"] is False
+    assert device.logins == 2
+
+
+def test_eject(tmp_path, device, storage_backend):
+    storage_backend.storage_insert(local_image(tmp_path, 100), "stick", True)
+    storage_backend.storage_eject()
+    assert device.mounted == ""
+    assert storage_backend.storage_status() == {"inserted": False, "image": None,
+                                                "mode": "stick", "writable": True}
+
+
+def test_delete(tmp_path, device, storage_backend):
+    image = local_image(tmp_path, 100)
+    storage_backend.storage_insert(image, "stick", True)
+    device.images["other.iso"] = b"x"
+    assert storage_backend.storage_delete(image) == {"deleted": True}
+    # Unmounted first, and nothing else touched.
+    assert device.mounted == "" and list(device.images) == ["other.iso"]
+    assert ("DELETE", "/api/storage/file", {"filename": stored_name(image), "md5": ""}) \
+        in device.storage_calls
+
+
+def test_delete_an_upload_that_stopped_part_way(tmp_path, device, storage_backend):
+    image = local_image(tmp_path, 100)
+    device.partial[stored_name(image)] = {0: b"x" * 50}
+    assert storage_backend.storage_delete(image) == {"deleted": True}
+    assert device.partial == {}
+    assert ("POST", "/api/storage/unmount", None) not in device.storage_calls
+
+
+def test_delete_an_image_that_is_not_there(tmp_path, device, storage_backend):
+    assert storage_backend.storage_delete(local_image(tmp_path, 100)) == {"deleted": False}
+    assert [call for call in device.storage_calls if call[0] != "GET"] == []
+
+
+def test_delete_a_described_image_reads_nothing(device, storage_backend):
+    def receive(size):
+        raise AssertionError("the contents were asked for")
+    image = PushedImage("pushed.img", 3, hashlib.sha256(b"abc").hexdigest(), receive)
+    device.images[stored_name(image)] = b"abc"
+    assert storage_backend.storage_delete(image) == {"deleted": True}
+    assert device.images == {}
+
+
+def test_eject_with_nothing_mounted(device, storage_backend):
+    storage_backend.storage_eject()
+    assert ("POST", "/api/storage/unmount", None) not in device.storage_calls
