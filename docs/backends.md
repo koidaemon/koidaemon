@@ -42,6 +42,10 @@ it. Each capability needs its methods implemented
 A command a backend cannot do in a particular case raises `Unsupported`;
 a KVM that fails raises `BackendError`.
 
+A mouse has `left`, `right` and `middle`; a backend whose KVM can also
+press `back` and `forward` lists them in `mouse_buttons`, and koid
+refuses the others before the backend sees them.
+
 ### Sharing a KVM
 
 Calls are serialised per `resource`: give targets that share a KVM
