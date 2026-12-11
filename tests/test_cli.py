@@ -5,9 +5,11 @@
 """koictl against a real daemon with a recording backend, and koid itself."""
 
 import hashlib
+import io
 import json
 import os
 import pathlib
+import re
 import signal
 import socket
 import subprocess
@@ -113,6 +115,52 @@ def test_storage_delete_describes_a_pushed_file(socket_path, backend, monkeypatc
     assert koictl(socket_path, "storage", "delete", "--push-file", "disk.img") == 0
     digest = hashlib.sha256(b"d" * 6000).hexdigest()
     assert backend.calls == [("storage_delete", ("described", "disk.img", 6000, digest))]
+
+
+def test_upload_progress_is_printed_every_five_percent():
+    printed = io.StringIO()
+    progress = cli.UploadProgress(printed)
+    total = 100 * cli.MEGABYTE
+    for megabytes in range(0, 101, 2):
+        progress(megabytes * cli.MEGABYTE, total)
+    progress.finish()
+    lines = printed.getvalue().splitlines()
+    assert lines[0] == "progress   0 % (0 MB)"
+    assert lines[1] == "progress   6 % (6 MB)"
+    assert lines[-2] == "progress 100 % (100 MB)"
+    assert len(lines) == 22
+    assert re.match(r"^100 MB uploaded in [0-9.]+ s \([0-9.]+ MB/s\)$", lines[-1])
+
+
+def test_upload_progress_of_an_upload_that_carries_on():
+    printed = io.StringIO()
+    progress = cli.UploadProgress(printed)
+    total = 100 * cli.MEGABYTE
+    progress(32 * cli.MEGABYTE, total)
+    progress(100 * cli.MEGABYTE, total)
+    progress.finish()
+    lines = printed.getvalue().splitlines()
+    assert lines[:2] == ["progress  32 % (32 MB)", "progress 100 % (100 MB)"]
+    assert lines[2].startswith("68 MB uploaded in ")
+
+
+def test_koictl_prints_upload_progress(socket_path, backend, monkeypatch, capsys):
+    def insert(image, mode, writable):
+        image.progress(0, 2 * cli.MEGABYTE)
+        image.progress(2 * cli.MEGABYTE, 2 * cli.MEGABYTE)
+        return {"inserted": True}
+
+    monkeypatch.setattr(backend, "storage_insert", insert)
+    assert koictl(socket_path, "storage", "insert", "/images/disk.img") == 0
+    err = capsys.readouterr().err.splitlines()
+    assert err[:2] == ["progress   0 % (0 MB)", "progress 100 % (2 MB)"]
+    assert err[2].startswith("2 MB uploaded in ")
+
+
+def test_nothing_printed_without_an_upload():
+    printed = io.StringIO()
+    cli.UploadProgress(printed).finish()
+    assert printed.getvalue() == ""
 
 
 def test_push_file_that_is_missing(socket_path, backend, tmp_path, capsys):

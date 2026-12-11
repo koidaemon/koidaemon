@@ -628,6 +628,15 @@ def pushed(contents: bytes, sent: bytes | None = None) -> PushedImage:
                        hashlib.sha256(contents).hexdigest(), lambda size: stream)
 
 
+def test_insert_reports_progress(kvmd, backend, image):
+    local = LocalImage(image)
+    heard = []
+    local.progress = lambda done, total: heard.append((done, total))
+    backend.storage_insert(local, "stick", False)
+    assert heard and heard[-1] == (pikvm.MIN_CD_SIZE, pikvm.MIN_CD_SIZE)
+    assert [done for done, _ in heard] == sorted(done for done, _ in heard)
+
+
 def test_insert_a_pushed_image(kvmd, backend):
     contents = bytes(range(256)) * 300
     image = pushed(contents)

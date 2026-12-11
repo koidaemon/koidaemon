@@ -19,6 +19,7 @@ import signal
 import ssl
 import sys
 import threading
+import time
 
 from koidaemon import __version__, config
 from koidaemon.client import Client
@@ -27,6 +28,7 @@ from koidaemon.daemon import Daemon
 from koidaemon.errors import ConfigError, KoiError, Unsupported
 from koidaemon.httpapi import HTTPApi
 from koidaemon.keys import MEDIA_KEYS
+from koidaemon.uploads import MEGABYTE
 
 LOG = logging.getLogger("koidaemon")
 
@@ -260,6 +262,43 @@ def _request(args: argparse.Namespace) -> tuple[str, dict]:
     return name, {}
 
 
+class UploadProgress:
+    """Prints how an upload to the KVM is going on standard error, every
+    5 percent, as LAVA prints a download's."""
+
+    STEP = 5
+
+    def __init__(self, stream=None) -> None:
+        self._stream = stream
+        self._step: int | None = None
+        self._first = self._done = 0
+        self._started: float | None = None
+
+    def _print(self, text: str) -> None:
+        print(text, file=self._stream or sys.stderr, flush=True)
+
+    def __call__(self, done: int, total: int) -> None:
+        if self._started is None:
+            self._started = time.monotonic()
+            self._first = done
+        self._done = done
+        percent = done * 100 // total if total else 100
+        step = percent - percent % self.STEP
+        if self._step is not None and step <= self._step:
+            return
+        self._step = step
+        self._print("progress %3d %% (%d MB)" % (percent, done // MEGABYTE))
+
+    def finish(self) -> None:
+        """Say how much was sent and how fast, if anything was."""
+        if self._started is None:
+            return
+        sent = self._done - self._first
+        elapsed = time.monotonic() - self._started
+        rate = sent / elapsed / MEGABYTE if elapsed > 0 else 0.0
+        self._print("%d MB uploaded in %.2f s (%.2f MB/s)" % (sent // MEGABYTE, elapsed, rate))
+
+
 def _snapshot_format(output: str, chosen: str | None) -> str:
     """The format asked for, or the one the output file's name suggests."""
     if chosen is not None:
@@ -305,7 +344,9 @@ def koictl_main(argv: list[str] | None = None) -> int:
             _save_snapshot(client, target, args.output, args.format)
             return 0
         if name == "storage.insert":
-            result = client.storage_insert(target, **request)
+            progress = UploadProgress()
+            result = client.storage_insert(target, progress=progress, **request)
+            progress.finish()
         elif name == "storage.delete":
             result = client.storage_delete(target, **request)
         else:

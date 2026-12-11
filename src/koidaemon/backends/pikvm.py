@@ -487,7 +487,8 @@ class PiKVMBackend(Backend):
         contents = image.open()
         LOG.info("%s: uploading %s (%d bytes) as %s", self.target, image.name, image.size, name)
         try:
-            self._json("POST", "msd/write", query, body=contents, headers=headers)
+            self._json("POST", "msd/write", query, body=_Counted(contents, image.report),
+                       headers=headers)
         except UploadError:
             # Cut short on purpose; make sure nothing half-written stays.
             self._remove(name)
@@ -594,6 +595,21 @@ def _has_signal(source: dict | None) -> bool:
     online with no signal, and its real_resolution says "no_signal"."""
     return (source is not None and bool(source.get("online"))
             and source.get("real_resolution") != "no_signal")
+
+
+class _Counted:
+    """A reader that says how much has been read from it."""
+
+    def __init__(self, stream, report) -> None:
+        self._stream = stream
+        self._report = report
+        self._done = 0
+
+    def read(self, size: int = -1) -> bytes:
+        data = self._stream.read(size)
+        self._done += len(data)
+        self._report(self._done)
+        return data
 
 
 def _remember(held: list[str], name: str) -> None:
