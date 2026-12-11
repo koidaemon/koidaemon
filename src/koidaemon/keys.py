@@ -180,3 +180,30 @@ def web_code(usage: int) -> str:
     if usage not in WEB_CODES:
         raise ValueError("key 0x%02x has no browser key name" % usage)
     return WEB_CODES[usage]
+
+
+# Media and system keys, which are not on the keyboard page and so are
+# pressed on their own with keyboard.media rather than with keyboard.press.
+# They are named by their browser KeyboardEvent.code, as in the W3C's
+# "UI Events KeyboardEvent code Values", and matched case-insensitively.
+# Each backend sends the ones its KVM can and refuses the others.
+MEDIA_KEYS = (
+    "AudioVolumeUp", "AudioVolumeDown", "AudioVolumeMute",
+    "MediaPlayPause", "MediaStop", "MediaTrackNext", "MediaTrackPrevious",
+    "MediaSelect", "Eject",
+    "BrowserBack", "BrowserForward", "BrowserRefresh", "BrowserStop",
+    "BrowserSearch", "BrowserFavorites", "BrowserHome",
+    # Mail, "My Computer" and the calculator, as the spec names them.
+    "LaunchMail", "LaunchApp1", "LaunchApp2",
+    # System (ACPI) keys: the target's power button, and sleep and wake.
+    "Power", "Sleep", "WakeUp",
+)
+
+_MEDIA_KEYS_LOWER = {name.lower(): name for name in MEDIA_KEYS}
+
+
+def media_key(name: str) -> str:
+    """The KeyboardEvent.code of a media key, matched case-insensitively."""
+    if name.lower() not in _MEDIA_KEYS_LOWER:
+        raise ValueError("unknown media key: %r" % name)
+    return _MEDIA_KEYS_LOWER[name.lower()]
