@@ -37,6 +37,7 @@ it. Each capability needs its methods implemented
 | `snapshot` | `snapshot` |
 | `keyboard` | `type_text`, `press`, `key_down`, `key_up` |
 | `keyboard.media` | `media_press` |
+| `keyboard.state` | `keyboard_state` |
 | `mouse` | `mouse_move`, `mouse_click`, `mouse_down`, `mouse_up`, `mouse_scroll` |
 | `storage.stick`, `storage.cdrom` | `storage_insert`, `storage_eject`, `storage_status` |
 | `kvm.reset` | `kvm_reset` |

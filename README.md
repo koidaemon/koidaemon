@@ -155,6 +155,7 @@ the details.
 | `keyboard.press` | press and release keys or combinations, in order |
 | `keyboard.down`, `keyboard.up` | hold and release a key |
 | `keyboard.media` | press media and system keys, such as volume or power |
+| `keyboard.state` | whether the target has found the keyboard and mouse, and its lock lights; cheap enough to poll, unlike `status` (nanokvm-usb) |
 | `mouse.move` | move the pointer |
 | `mouse.click` | click a button, optionally after moving |
 | `mouse.down`, `mouse.up` | hold and release a button |
