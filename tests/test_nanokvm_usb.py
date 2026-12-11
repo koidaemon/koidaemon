@@ -4,6 +4,8 @@
 
 import os
 import sys
+import threading
+import time
 
 import pytest
 
@@ -561,3 +563,167 @@ def test_snapshot_without_permission(tmp_path, gst):
     backend = make_backend(tmp_path, "/dev/null", gst_launch=str(gst))
     with pytest.raises(BackendError, match="permission denied"):
         backend.snapshot()
+
+
+# ----------------------------------------------------------------------
+# Watching the video
+# ----------------------------------------------------------------------
+
+# A GStreamer that writes JPEG frames as multipart output until stopped.
+FAKE_GST_VIEW = """
+import sys, time
+open(%r + "/args", "w").write(" ".join(sys.argv[1:]))
+frame = open(%r, "rb").read()
+while True:
+    sys.stdout.buffer.write(b"\\r\\n--koid\\r\\nContent-Type: image/jpeg\\r\\n"
+                            b"Content-Length: %%d\\r\\n\\r\\n%%s" %% (len(frame), frame))
+    sys.stdout.buffer.flush()
+    time.sleep(0.01)
+"""
+
+
+@pytest.fixture
+def viewing_backend(tmp_path):
+    (tmp_path / "frame.jpg").write_bytes(make_jpeg(1280, 720))
+    path = tmp_path / "gst-view"
+    path.write_text("#!%s\n%s" % (sys.executable,
+                                   FAKE_GST_VIEW % (str(tmp_path), str(tmp_path / "frame.jpg"))))
+    path.chmod(0o755)
+    (tmp_path / "video0").write_bytes(b"")
+    backend = make_backend(tmp_path, "/dev/null", gst_launch=str(path), width=1280, height=720,
+                           timeout=5)
+    yield backend
+    backend.close()
+
+
+def test_viewing_is_a_capability(tmp_path):
+    assert "video.view" in make_backend(tmp_path, "/dev/null").capabilities
+
+
+def test_viewers_share_one_gstreamer(tmp_path, viewing_backend):
+    first = viewing_backend.view_open()
+    second = viewing_backend.view_open()
+    assert first is second
+    assert next(first.frames()) == make_jpeg(1280, 720)
+    assert (tmp_path / "args").read_text() == (
+        "-q v4l2src device=%s ! image/jpeg,width=1280,height=720 "
+        "! multipartmux boundary=koid ! fdsink fd=1" % (tmp_path / "video0"))
+    first.release()
+    assert first.running
+    second.release()
+    assert not first.running
+    # The next viewer starts it again.
+    third = viewing_backend.view_open()
+    assert third is not first
+    third.release()
+
+
+def test_snapshot_comes_from_the_frames_while_viewing(viewing_backend):
+    source = viewing_backend.view_open()
+    snapshot = viewing_backend.snapshot()
+    assert (snapshot.format, snapshot.width, snapshot.height) == ("jpeg", 1280, 720)
+    assert snapshot.data == make_jpeg(1280, 720)
+    source.release()
+
+
+def test_closing_the_backend_stops_the_viewers_video(viewing_backend):
+    source = viewing_backend.view_open()
+    viewing_backend.close()
+    assert not source.running
+
+
+def test_closing_the_backend_while_the_video_starts(viewing_backend, monkeypatch):
+    starting = threading.Event()
+    start = nanokvm_usb.MJPEGSource.start
+
+    def slow_start(self, timeout):
+        starting.set()
+        time.sleep(0.3)
+        start(self, timeout)
+
+    monkeypatch.setattr(nanokvm_usb.MJPEGSource, "start", slow_start)
+    opened = []
+    viewer = threading.Thread(target=lambda: opened.append(viewing_backend.view_open()))
+    viewer.start()
+    assert starting.wait(5)
+    viewing_backend.close()
+    viewer.join(5)
+    # No GStreamer is left behind, and none can be started.
+    assert not opened[0].running
+    assert opened[0]._process.poll() is not None
+    with pytest.raises(BackendError, match="koid is stopping"):
+        viewing_backend.view_open()
+
+
+def test_losing_the_serial_port_leaves_the_video(viewing_backend):
+    source = viewing_backend.view_open()
+    reader, viewing_backend._fd = os.pipe()
+    os.close(reader)
+    with pytest.raises(BackendError):
+        viewing_backend.status()
+    assert viewing_backend._fd is None
+    assert source.running
+    source.release()
+
+
+# A GStreamer that has the capture device to itself, as a real one does.
+# Told to stop, it ends its output at once but takes a while to exit.
+FAKE_GST_EXCLUSIVE = """
+import fcntl, os, signal, sys, time
+device = open([a for a in sys.argv if a.startswith("device=")][0][7:])
+try:
+    fcntl.flock(device, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    print("Device or resource busy")
+    sys.exit(1)
+frame = open(%r, "rb").read()
+if "multifilesink" in sys.argv:
+    location = [a for a in sys.argv if a.startswith("location=")][0][9:]
+    open(location %% 0, "wb").write(frame)
+    sys.exit()
+def stop(*args):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    os.close(1)
+    time.sleep(0.5)
+    os._exit(0)
+signal.signal(signal.SIGTERM, stop)
+while True:
+    os.write(1, b"\\r\\n--koid\\r\\nContent-Length: %%d\\r\\n\\r\\n%%s" %% (len(frame), frame))
+    time.sleep(0.01)
+"""
+
+
+@pytest.fixture
+def leaving(tmp_path, viewing_backend):
+    """A backend whose last viewer is just leaving, and whose GStreamer
+    has yet to exit."""
+    path = tmp_path / "gst-view"
+    path.write_text("#!%s\n%s" % (sys.executable,
+                                   FAKE_GST_EXCLUSIVE % str(tmp_path / "frame.jpg")))
+    source = viewing_backend.view_open()
+    viewer = threading.Thread(target=source.release)
+    viewer.start()
+    while source.viewers:
+        time.sleep(0.001)
+    # Let its output end, too.
+    time.sleep(0.1)
+    assert source._process.poll() is None
+    yield viewing_backend
+    viewer.join(5)
+
+
+def test_snapshot_just_after_the_last_viewer_leaves(leaving):
+    assert leaving.snapshot().data == make_jpeg(1280, 720)
+
+
+def test_a_viewer_just_after_the_last_one_leaves(leaving):
+    source = leaving.view_open()
+    assert next(source.frames()) == make_jpeg(1280, 720)
+    source.release()
+
+
+def test_view_open_without_gstreamer(tmp_path):
+    (tmp_path / "video0").write_bytes(b"")
+    backend = make_backend(tmp_path, "/dev/null", gst_launch=str(tmp_path / "missing"))
+    with pytest.raises(BackendError, match="cannot run"):
+        backend.view_open()

@@ -96,7 +96,8 @@ answer.
 | `mouse.*` | `0x04`: buttons, a position scaled to 0..4095, and a wheel step of at most 127 |
 | `mouse.*`, with `mouse = "relative"` | `0x05`: buttons, a move of at most 127 on each axis, and a wheel step |
 | `kvm.reset` | `0x0F` RESET, then GET_INFO until the chip answers |
-| `snapshot` | `gst-launch-1.0 v4l2src ! image/jpeg ! multifilesink` |
+| `snapshot` | `gst-launch-1.0 v4l2src ! image/jpeg ! multifilesink`, or the newest frame while anyone watches |
+| `video.view` | `gst-launch-1.0 v4l2src ! image/jpeg ! multipartmux ! fdsink`, shared by everyone watching |
 
 Every report the chip takes gives the whole state of the keyboard or
 mouse, so koid keeps what is held down with `keyboard.down` and
@@ -225,10 +226,17 @@ holds and the wheel without a position do not move the pointer.
 
 ## Video
 
-koid only opens the capture device for a snapshot. Each one starts
-GStreamer, captures 5 frames as MJPEG at `width` x `height`, and keeps the
-last. That takes about 1.2 seconds. The first frame after the device is
-opened is often not a whole JPEG, so it cannot be used.
+koid opens the capture device for a snapshot, or while anyone watches
+with `video.view`. Each snapshot starts GStreamer, captures 5 frames as
+MJPEG at `width` x `height`, and keeps the last. That takes about 1.2
+seconds.
+
+**The first frame after the device is opened is corrupt.** It is the
+tail end of a picture, without the start marker (`FF D8`) every JPEG
+begins with: it started `14 00`, `51 40` and `80 0a` on three opens in
+a row of a NanoKVM-USB whose MS2130 shows up as `USB2_Video`, and every
+frame after it was whole. A snapshot never keeps the first frame, and
+viewers never get it (see [Watching the video](#watching-the-video)).
 
 **With no signal from the target**, such as while it is off, the MS2130
 still sends frames. They show a flat, very dark grey (7 out of 255 in
@@ -265,6 +273,25 @@ display in ThinkPad Setup to see them over the NanoKVM-USB.
 
 The NanoKVM-USB tells the target it is a Philips 230C monitor, which
 offers 1920x1080, 1280x1024, 1024x768 and 800x600, all at 60 Hz.
+
+## Watching the video
+
+`video.view` sends the target's video over koid's socket as JPEG
+frames (see [protocol.md](protocol.md#watching-the-video)). The capture
+device serves one reader, so everyone watching shares one GStreamer,
+which writes the MS2130's own MJPEG frames as multipart output without
+encoding them again, and stops when the last viewer leaves. Meanwhile
+`snapshot` answers from the newest frame instead of opening the
+device. koid drops any frame that does not start like a JPEG, which is
+how the MS2130's corrupt first frame (see [Video](#video)) looks;
+without that, the first viewer was handed it as the first picture.
+
+Viewers do not wait for the KVM's other commands: the picture starts
+while koid is, say, typing a long line.
+
+With nothing on its HDMI input, the MS2130 sends black 1920x1080 frames
+at about 50 a second. Two viewers on the socket shared one GStreamer at
+that rate, and a snapshot taken meanwhile answered from their frames.
 
 ## Not yet tested
 

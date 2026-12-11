@@ -102,6 +102,7 @@ def slow_to_exit(tmp_path) -> MJPEGSource:
     return make_source(tmp_path, count=1, before="""
 import os, signal
 def stop(*args):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
     os.close(1)
     time.sleep(0.5)
     os._exit(0)
