@@ -110,6 +110,7 @@ CAPABILITY_METHODS = {
     "storage.stick": ("storage_insert", "storage_eject", "storage_status"),
     "storage.cdrom": ("storage_insert", "storage_eject", "storage_status"),
     "kvm.reset": ("kvm_reset",),
+    "video.view": ("view_open",),
 }
 
 
