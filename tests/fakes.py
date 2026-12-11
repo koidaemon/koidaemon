@@ -6,10 +6,12 @@
 
 from __future__ import annotations
 
+import atexit
 import datetime
 import io
 import ipaddress
 import pathlib
+import shutil
 import tempfile
 
 from cryptography import x509
@@ -150,5 +152,10 @@ def make_certificate(directory: pathlib.Path) -> tuple[pathlib.Path, pathlib.Pat
 
 
 def short_socket_path() -> pathlib.Path:
-    """A socket path short enough for AF_UNIX (about 107 bytes at most)."""
-    return pathlib.Path(tempfile.mkdtemp(prefix="koid-", dir="/tmp")) / "koid.sock"
+    """A socket path short enough for AF_UNIX (about 107 bytes at most).
+
+    Its directory is removed when the tests finish.
+    """
+    directory = tempfile.mkdtemp(prefix="koid-", dir="/tmp")
+    atexit.register(shutil.rmtree, directory, ignore_errors=True)
+    return pathlib.Path(directory) / "koid.sock"
