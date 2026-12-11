@@ -41,6 +41,9 @@ it. Each capability needs its methods implemented
 | `storage.stick`, `storage.cdrom` | `storage_insert`, `storage_eject`, `storage_status` |
 | `kvm.reset` | `kvm_reset` |
 
+`storage_delete` is optional: without it, `storage.delete` is refused as
+unsupported.
+
 A command a backend cannot do in a particular case raises `Unsupported`;
 a KVM that fails raises `BackendError`.
 

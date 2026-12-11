@@ -269,6 +269,24 @@ Needs `storage.stick` or `storage.cdrom`:
 {"inserted": true, "image": "koid-0123456789ab-installer.iso", "mode": "cdrom", "writable": false}
 ```
 
+### storage.delete
+
+Needs `storage.stick` or `storage.cdrom`.
+
+| Argument | Type | |
+|---|---|---|
+| `image` | string | absolute path of the image on the machine running koid |
+| `upload` | object | instead of `image`: the image's `name`, `size` and `sha256`, as for `storage.insert` |
+
+Give either `image` or `upload`; the image is named the same way as when
+it was inserted. Deletes the copy of it that the KVM keeps after
+`storage.insert`, and any upload of it that stopped part way, ejecting it
+first if it is being presented. With `upload`, koid never asks for the
+contents. Other images are left alone. Returns `{"deleted": true}`, or
+`false` if the KVM had no copy.
+
+A backend that does not keep images refuses it as `unsupported`.
+
 ### kvm.reset
 
 Needs `kvm.reset`. Resets the KVM device itself, not the target, and

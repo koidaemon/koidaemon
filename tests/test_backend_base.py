@@ -37,6 +37,7 @@ class MinimalBackend(Backend):
     ("storage_insert", (pathlib.Path("/a.img"), "stick", False)),
     ("storage_eject", ()),
     ("storage_status", ()),
+    ("storage_delete", (pathlib.Path("/a.img"),)),
 ])
 def test_missing_methods_are_unsupported(method, args):
     backend = MinimalBackend("board", None)

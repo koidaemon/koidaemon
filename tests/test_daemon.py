@@ -73,6 +73,19 @@ def test_commands_reach_the_backend(daemon, backend, command, args, call):
     assert backend.calls == [call]
 
 
+def test_storage_delete_by_path(daemon, backend):
+    reply = daemon.handle(request("storage.delete", image="/images/disk.img"))
+    assert reply == {"ok": True, "result": {"deleted": True}}
+    assert backend.calls == [("storage_delete", pathlib.Path("/images/disk.img"))]
+
+
+def test_storage_delete_by_description(daemon, backend):
+    upload = {"name": "disk.img", "size": 600, "sha256": "ab" * 32}
+    reply = daemon.handle(request("storage.delete", upload=upload))
+    assert reply["ok"]
+    assert backend.calls == [("storage_delete", ("described", "disk.img", 600, "ab" * 32))]
+
+
 def test_a_button_the_mouse_lacks_is_unsupported(daemon, backend):
     backend.mouse_buttons = ("left", "right", "middle")
     reply = daemon.handle(request("mouse.click", button="forward"))

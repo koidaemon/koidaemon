@@ -602,6 +602,19 @@ def test_eject_when_nothing_is_inserted(kvmd, backend):
     assert kvmd.calls("msd/set_connected") == []
 
 
+def test_delete(kvmd, backend, image):
+    insert(backend, image, "stick", False)
+    assert backend.storage_delete(LocalImage(image)) == {"deleted": True}
+    assert kvmd.drive["connected"] is False
+    assert stored_name(image) not in kvmd.images
+    assert not backend.holding
+
+
+def test_delete_an_image_that_is_not_there(kvmd, backend, image):
+    assert backend.storage_delete(LocalImage(image)) == {"deleted": False}
+    assert kvmd.calls("msd/remove") == []
+
+
 def test_status_with_nothing_inserted(backend):
     assert backend.storage_status() == {"inserted": False, "image": None, "mode": "stick",
                                         "writable": False}

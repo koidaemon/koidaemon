@@ -139,7 +139,8 @@ def _koictl_parser() -> argparse.ArgumentParser:
                "  koictl -t board-a mouse click --at 640 400\n"
                "  koictl -t board-a snapshot screen.jpg\n"
                "  koictl -t board-a storage insert --cdrom installer.iso\n"
-               "  koictl -t board-a storage insert --push-file disk.img",
+               "  koictl -t board-a storage insert --push-file disk.img\n"
+               "  koictl -t board-a storage delete disk.img",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-t", "--target", default=os.environ.get("KOI_TARGET"),
                         help="the target (default: $KOI_TARGET)")
@@ -206,6 +207,12 @@ def _koictl_parser() -> argparse.ArgumentParser:
                              "this machine's files (by default koid opens the file itself)")
     storage_actions.add_parser("eject", help="disconnect the drive")
     storage_actions.add_parser("status", help="what the drive is presenting")
+    delete = storage_actions.add_parser(
+        "delete", help="delete the KVM's stored copy of a disk image")
+    delete.add_argument("image", type=pathlib.Path)
+    delete.add_argument("--push-file", action="store_true",
+                        help="send the file's name, size and SHA-256, for when koid cannot "
+                             "read this machine's files (its contents are never sent)")
 
     kvm = commands.add_parser("kvm", help="the KVM device itself")
     kvm_actions = kvm.add_subparsers(dest="action", required=True)
@@ -248,6 +255,8 @@ def _request(args: argparse.Namespace) -> tuple[str, dict]:
             "writable": args.writable,
             "push": args.push_file,
         }
+    if name == "storage.delete":
+        return name, {"image": args.image, "push": args.push_file}
     return name, {}
 
 
@@ -297,6 +306,8 @@ def koictl_main(argv: list[str] | None = None) -> int:
             return 0
         if name == "storage.insert":
             result = client.storage_insert(target, **request)
+        elif name == "storage.delete":
+            result = client.storage_delete(target, **request)
         else:
             result = client.call(name, target, **request)
     except Unsupported as error:

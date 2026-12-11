@@ -125,6 +125,7 @@ koictl snapshot --format jpeg screen.jpg
 koictl storage insert --cdrom installer.iso
 koictl storage insert --push-file disk.img
 koictl storage eject
+koictl storage delete installer.iso
 ```
 
 `-t NAME` picks the target instead of `KOI_TARGET`; `--socket` (or
@@ -162,6 +163,7 @@ the details.
 | `storage.insert` | present a disk image as a USB stick or CD drive |
 | `storage.eject` | disconnect it |
 | `storage.status` | what is being presented |
+| `storage.delete` | delete the KVM's stored copy of an image |
 | `kvm.reset` | reset the KVM device itself, not the target |
 
 A command the target's KVM cannot do is refused as unsupported before the

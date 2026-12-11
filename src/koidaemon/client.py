@@ -93,16 +93,22 @@ class Client:
             args["image"] = str(path)
             return self.call("storage.insert", target, **args)
 
-        try:
-            args["upload"] = {
-                "name": path.name,
-                "size": path.stat().st_size,
-                "sha256": file_digest(path),
-            }
-        except OSError as error:
-            raise KoiError("cannot read %s: %s" % (path, error.strerror)) from error
+        args["upload"] = _describe(path)
         request = self._request("storage.insert", target, args)
         return self._result(self._send(request, path))
+
+    def storage_delete(self, target: str, image: str | os.PathLike,
+                       push: bool = False) -> dict:
+        """Delete the KVM's stored copy of a disk image.
+
+        Without push, koid reads the file itself to find its stored copy,
+        so it must see it at the same path.  With push, the file's name,
+        size and SHA-256 are sent instead; never its contents.
+        """
+        path = pathlib.Path(image).resolve()
+        if not push:
+            return self.call("storage.delete", target, image=str(path))
+        return self.call("storage.delete", target, upload=_describe(path))
 
     def _call_socket(self, request: dict, image: pathlib.Path | None = None) -> dict:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
@@ -193,3 +199,11 @@ def _send_file(connection: socket.socket, path: pathlib.Path) -> None:
             if not chunk:
                 return
             connection.sendall(chunk)
+
+
+def _describe(path: pathlib.Path) -> dict:
+    """A file's name, size and SHA-256, as storage commands take them."""
+    try:
+        return {"name": path.name, "size": path.stat().st_size, "sha256": file_digest(path)}
+    except OSError as error:
+        raise KoiError("cannot read %s: %s" % (path, error.strerror)) from error
