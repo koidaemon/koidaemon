@@ -62,7 +62,7 @@ Every request carries `Authorization: token TOKEN`.
 |---|---|
 | `status` | `POST /api/public/control` with a delay of 0, to check the Linkr answers and takes the token (it refuses an empty list of events) |
 | `status`, with `password_file` | also the Linkr's model, serial number and firmware version (`device`), read once with `GET /api/device/info` and `/api/device/version` of the private API the first time USB storage logs in, so that `status` itself never logs in |
-| `snapshot` | `GET /api/public/snapshot`, or the newest frame while anyone watches |
+| `snapshot` | `GET /api/public/snapshot` while the Linkr is in its WebRTC video mode; in MJPEG, the newest frame while anyone watches, or else a new frame from the video (see [Watching the video](#watching-the-video)) |
 | `keyboard.type` | `["text", ...]` events of at most 30 characters, with `["delay", 1000]` between them, at most eight to a request |
 | `keyboard.press`, `.down`, `.up` | `["keyboard", code, pressed]`, with browser key codes |
 | `keyboard.media` | the same, with `AudioVolumeUp`, `AudioVolumeDown`, `AudioVolumeMute` and `Power`: the Linkr has no consumer or system control device, but these four are on its keyboard's own page; it accepts other codes, such as `MediaPlayPause` or `WakeUp`, and sends nothing, so koid refuses them |
@@ -246,8 +246,9 @@ koid
    binary message, and hands each to the viewers as it is.
 
 It fails if the Linkr sends no picture within `timeout` seconds, for one
-when the target sends no video. Everyone watching shares the one media
-WebSocket.
+when the target sends no video: with no HDMI signal, a Linkr running
+firmware 1.8.0 sends nothing on the media WebSocket, and may close it
+after 20 seconds or more. Everyone watching shares the one media WebSocket.
 
 **The Linkr's video stalls.** Now and then a new media WebSocket sends
 one picture, or a few, and then nothing, while the connection stays
@@ -261,29 +262,54 @@ keeps the video mode as it is and tries until the frames come again, so
 viewers of a Linkr wait 30 seconds for a frame, not 10, before they are
 told the video has stopped.
 
-**The video mode is the Linkr's, not koid's.** It is shared by everyone
-watching the Linkr, so its web interface shows the MJPEG picture while
-anyone watches through koid. The last viewer leaving, koid stopping, or
-the Linkr ending the video by itself put back the mode the Linkr was in.
-If koid is killed while someone watches, the Linkr stays in MJPEG, and
-the public API's snapshots fail until its video mode is set back in its
-web interface.
+**koid leaves the Linkr in MJPEG.** The video mode is the Linkr's,
+shared by everyone using it, so once anyone has watched through koid,
+the Linkr's own web interface shows the MJPEG picture too. koid does
+not switch it back when the last viewer leaves or when koid stops,
+because on firmware 1.6.0 and 1.7.0 that can hang the Linkr: switching
+back to WebRTC (`POST /api/video/codec {"video_codec": 0}`) after
+MJPEG has been streamed made the Linkr's web server stop answering
+within one to six tries. It still accepted connections and answered
+ping, but only a power cycle brought it back. On 1.6.0 this happened
+when the switch came straight after the media WebSocket closed; on
+1.7.0, waiting 10 seconds first did not help. Staying in MJPEG, it did
+not hang in 20 tries. On 1.8.0, 30 switches back did not hang it, viewers
+killed part way included, but it hung once, on the first switch of a
+test run started soon after another was killed part way, so koid leaves
+it in MJPEG there too. This has been reported to Radxa. To put the
+Linkr back in WebRTC, use its web interface, knowing that it may then
+need a power cycle.
 
-**Snapshots come from the viewers' frames.** The public API's snapshot
-answers "snapshot failed" in any mode but WebRTC, so while anyone
-watches, `snapshot` gives the newest frame instead. The keyboard and
+**Snapshots in MJPEG come from the video.** The public API's snapshot
+answers "snapshot failed" in any mode but WebRTC. While anyone
+watches, `snapshot` gives the newest frame. While nobody does, it
+opens the media WebSocket as a viewer would, skips the first frame,
+which may be an old picture the Linkr had, and gives the next one; this
+takes a few seconds. If the public snapshot fails while koid does not
+know the Linkr is in MJPEG, as after koid restarts, koid reads the
+video mode and, unless it is WebRTC, does the same. The keyboard and
 mouse are not affected.
 
 Steps 1 to 3 were tried on a Linkr running firmware 1.6.0 in front of a
 ThinkPad T14s Gen 7 at 1920x1080: the first frame came in under four
-seconds, snapshots taken meanwhile came from the frames, and once the
-video stopped the mode was WebRTC again and the public snapshot worked.
+seconds, and snapshots taken meanwhile came from the frames.
 `video.view` was tried through koid in front of a Radxa Dragon Q8B at
-1920x1080: about 60 frames a second, with the stalls above, and a new
-WebSocket got the frames going again within a few tries. Once, after
-about 70 media WebSockets in half an hour, the Linkr's web server
-stopped answering, though it still accepted connections and answered
-ping.
+1920x1080, on firmware 1.6.0 and 1.7.0: about 60 frames a second, with
+the stalls above, and a new WebSocket got the frames going again within
+a few tries; through koid, one view stalled after its first frame and
+got its frames again 8.5 seconds later. With the Linkr left in MJPEG on
+1.7.0, `snapshot` with nobody watching took 4 seconds, and 6 seconds
+straight after koid restarted, when it first had to ask the video mode.
+On firmware 1.8.0, in front of a GNOME laptop at 1920x1080: the first
+frame in about 2 seconds, about 53 frames a second for one viewer and
+45 each for two sharing the video, `snapshot` in half a second while
+watched and 3.5 seconds while not, and typing seen live while watched.
+With HDMI unplugged, koid opened the video again about every 8 seconds,
+got nothing, and ended the views after 30 seconds; a viewer that came
+back once HDMI was plugged in again got its frames. A still screen, the
+laptop's lock screen, came at the same rate as a changing one, but the
+lock screen turned the laptop's display off after about 30 seconds,
+which to the Linkr is the same as HDMI unplugged.
 
 ## The Linkr's private API
 

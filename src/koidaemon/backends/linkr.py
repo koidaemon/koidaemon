@@ -180,6 +180,9 @@ class LinkrBackend(Backend):
         # public snapshot, so the lock keeps the two apart.
         self._view: LinkrView | None = None
         self._view_lock = threading.Lock()
+        # Whether a viewer has left the Linkr in MJPEG, where the public
+        # snapshot fails.
+        self._mjpeg = False
         # The Linkr's model, serial number and firmware, read once with the
         # login the images take, so that status needs no login.
         self._device: dict | None = None
@@ -222,7 +225,7 @@ class LinkrBackend(Backend):
 
     def close(self) -> None:
         if self._view is not None:
-            # Puts the Linkr's video mode back.
+            # Leaves the Linkr in MJPEG, as ever.
             self._view.shutdown()
             self._view = None
         with self._http_lock:
@@ -361,17 +364,51 @@ class LinkrBackend(Backend):
         return status
 
     def snapshot(self) -> Snapshot:
-        # Hold the viewers' lock while deciding which snapshot to take, and
-        # taking it: a viewer starting meanwhile would switch the video
-        # mode under the public snapshot.
+        # In the MJPEG mode the viewers need, the public snapshot fails, so
+        # snapshots then come from the video.  Hold the viewers' lock while
+        # deciding which snapshot to take, and taking it: a viewer starting
+        # meanwhile would switch the video mode under the public snapshot.
         with self._view_lock:
             view = self._live_view()
-            if view is None:
-                return self._snapshot()
-        # In the MJPEG mode the viewers need, the public snapshot fails.
-        data = view.latest(self.timeout)
+            if view is not None:
+                data = view.latest(self.timeout)
+            elif self._mjpeg:
+                data = self._fresh_frame()
+            else:
+                try:
+                    return self._snapshot()
+                except BackendError:
+                    if not self._in_mjpeg():
+                        raise
+                data = self._fresh_frame()
         self._screen = jpeg_size(data)
         return Snapshot("jpeg", data, *self._screen)
+
+    def _in_mjpeg(self) -> bool:
+        """Whether the public snapshot failed because the Linkr is not in
+        WebRTC, as when koid left it in MJPEG before it restarted.  The
+        caller holds _view_lock."""
+        if self.storage is None:
+            # Without the private API, koid never changes the mode.
+            return False
+        self._mjpeg = self.storage.video_codec() != 0
+        return self._mjpeg
+
+    def _fresh_frame(self) -> bytes:
+        """A frame from the video while nobody watches.  The caller holds
+        _view_lock."""
+        view = self._start_view()
+        try:
+            frames = view.frames()
+            # The first may be an old picture the Linkr had.
+            next(frames, None)
+            data = next(frames, None)
+        finally:
+            view.release()
+        if data is None:
+            raise BackendError("no picture from the video of %s within %g seconds"
+                               % (self.target, view.frame_timeout))
+        return data
 
     def _snapshot(self) -> Snapshot:
         """snapshot() while nobody watches."""
@@ -408,10 +445,19 @@ class LinkrBackend(Backend):
             if self._view is not None and self._view.join():
                 return self._view
             self._view = None
-            view = LinkrView(self.storage, self.url, self._tls, self.timeout, self.target)
-            view.start()
+            view = self._start_view()
             self._view = view
             return view
+
+    def _start_view(self) -> LinkrView:
+        """The video for one viewer.  The caller holds _view_lock."""
+        view = LinkrView(self.storage, self.url, self._tls, self.timeout, self.target)
+        try:
+            view.start()
+        finally:
+            # Starting may switch the Linkr to MJPEG and then fail.
+            self._mjpeg = self._mjpeg or view.in_mjpeg
+        return view
 
     # ------------------------------------------------------------------
     # Keyboard

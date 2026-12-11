@@ -857,9 +857,10 @@ def test_viewers_share_the_linkrs_frames(device, storage_backend):
     assert first.running
     second.release()
     assert not first.running
-    # The Linkr's video mode goes back with the last viewer.
-    wait_until(lambda: device.codec_writes == [1, 0])
+    # The Linkr stays in MJPEG: switching back can hang it.
+    assert device.codec_writes == [1]
     storage_backend.view_open().release()
+    assert device.codec_writes == [1]
 
 
 def test_snapshots_come_from_the_viewers_frames(device, storage_backend):
@@ -869,8 +870,33 @@ def test_snapshots_come_from_the_viewers_frames(device, storage_backend):
     assert snapshot.data == device.media_frames[0]
     assert device.snapshots == 0
     view.release()
-    # The public API's snapshots work again once nobody watches.
-    assert storage_backend.snapshot().width == 1920 and device.snapshots == 1
+
+
+def test_snapshots_come_from_the_video_once_the_linkr_is_in_mjpeg(device, storage_backend):
+    storage_backend.view_open().release()
+    # A new WebSocket may start with an old picture.
+    old, new = make_jpeg(1280, 720), make_jpeg(1920, 1080)
+    device.media_frames = [old, new]
+    snapshot = storage_backend.snapshot()
+    assert snapshot.data == new and (snapshot.width, snapshot.height) == (1920, 1080)
+    assert device.snapshots == 0
+    assert device.media_sockets == 2
+    assert device.codec_writes == [1]
+
+
+def test_a_linkr_left_in_mjpeg_before_koid_started(device, storage_backend):
+    device.codec = 1
+    snapshot = storage_backend.snapshot()
+    assert snapshot.data == device.media_frames[0]
+    # The public snapshot failed, and only then did koid ask the mode.
+    assert device.snapshots == 1 and device.codec_writes == []
+    storage_backend.snapshot()
+    assert device.snapshots == 1
+
+
+def test_snapshots_from_a_linkr_in_webrtc_use_the_public_api(device, storage_backend):
+    assert storage_backend.snapshot().width == 1920
+    assert device.snapshots == 1 and device.media_sockets == 0
 
 
 def test_a_linkr_already_in_mjpeg_is_left_so(device, storage_backend):
@@ -885,7 +911,7 @@ def test_a_video_the_linkr_ends_stops_its_viewers(device, storage_backend):
     assert list(view.frames(timeout=5)) in ([], [device.media_frames[0]])
     assert not view.running
     view.release()
-    wait_until(lambda: device.codec_writes == [1, 0])
+    assert device.codec_writes == [1]
 
 
 def test_a_stalled_linkr_video_is_opened_again(device, storage_backend, monkeypatch):
@@ -901,7 +927,6 @@ def test_a_stalled_linkr_video_is_opened_again(device, storage_backend, monkeypa
     # The video mode was set once, not toggled.
     assert device.codec_writes == [1]
     view.release()
-    wait_until(lambda: device.codec_writes == [1, 0])
 
 
 def test_linkr_viewers_wait_for_the_video_to_be_opened_again(device, storage_backend):
@@ -916,12 +941,24 @@ def test_viewing_a_linkr_with_no_picture_fails(tmp_path, device):
     device.media_frames = [b"not a jpeg"]
     with pytest.raises(BackendError, match="no picture"):
         backend.view_open()
-    # The video mode is put back.
-    assert device.codec_writes == [1, 0]
+    # The video mode stays MJPEG.
+    assert device.codec_writes == [1]
+
+
+def test_a_linkr_that_hangs_up_with_no_picture_says_so(device, storage_backend):
+    # A Linkr with no HDMI signal sends nothing on its media WebSocket, and
+    # may close it after 20 seconds or more.
+    device.codec = 1
+    device.media_frames = []
+    device.media_close_after_frames = True
+    with pytest.raises(BackendError, match=r"no picture.*is the target sending video"):
+        storage_backend.view_open()
+    with pytest.raises(BackendError, match=r"no picture.*is the target sending video"):
+        storage_backend.snapshot()
 
 
 def test_closing_the_backend_stops_the_viewer(device, storage_backend):
     view = storage_backend.view_open()
     storage_backend.close()
     assert not view.running
-    assert device.codec_writes == [1, 0]
+    assert device.codec_writes == [1]
