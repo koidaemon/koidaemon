@@ -83,6 +83,11 @@ class FakeLinkr:
         self.media_subprotocols: list[str] = []
         # Set to close the media WebSocket once every frame has gone.
         self.media_close_after_frames = False
+        # How many media WebSockets, the first ones opened, send one frame
+        # and then nothing, as a real Linkr's sometimes do; and how many
+        # have been opened.
+        self.media_stalls = 0
+        self.media_sockets = 0
 
         fake = self
 
@@ -317,8 +322,14 @@ class FakeLinkr:
                 closed.set()
 
         threading.Thread(target=read, daemon=True).start()
+        with self._lock:
+            self.media_sockets += 1
+            stalls = self.media_sockets <= self.media_stalls
         sent = 0
         while not closed.is_set():
+            if stalls and sent:
+                closed.wait(0.01)
+                continue
             frames = self.media_frames
             if sent >= len(frames) and self.media_close_after_frames:
                 # The reader thread's file keeps the socket open, so shut

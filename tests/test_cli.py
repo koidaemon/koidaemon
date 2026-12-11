@@ -175,8 +175,9 @@ class TwoFrames:
 
     viewers = 1
     running = False
+    frame_timeout = 10.0
 
-    def frames(self, timeout):
+    def frames(self, timeout=None):
         yield b"one"
         yield b"two"
 

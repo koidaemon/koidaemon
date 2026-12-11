@@ -16,7 +16,7 @@ import time
 
 import pytest
 
-from koidaemon import commands, keys, mjpeg
+from koidaemon import commands, keys
 from koidaemon import daemon as daemon_module
 from koidaemon.backends.base import Snapshot
 from koidaemon.client import Client
@@ -754,7 +754,7 @@ def test_the_reply_follows_when_the_video_ends(watched):
 
 def test_a_video_that_sends_nothing_ends(watched, monkeypatch):
     backend, client, _ = watched
-    monkeypatch.setattr(mjpeg, "FRAME_TIMEOUT", 0.1)
+    monkeypatch.setattr(FrameSource, "frame_timeout", 0.1)
     frames = client.view("board")
     assert next(frames) == b"one"
     with pytest.raises(BackendError, match="no video frame from board for 0.1 seconds"):
@@ -809,7 +809,7 @@ def test_a_viewer_that_stops_reading_is_dropped(watched, monkeypatch, caplog):
 def test_a_viewer_that_hangs_up_before_any_frame(watched, monkeypatch, caplog, capfd):
     backend, client, path = watched
     caplog.set_level(logging.INFO, logger="koidaemon.daemon")
-    monkeypatch.setattr(mjpeg, "FRAME_TIMEOUT", 0.2)
+    monkeypatch.setattr(FrameSource, "frame_timeout", 0.2)
 
     def view_open():
         # A video that has yet to send its first frame

@@ -7,7 +7,7 @@ import ssl
 import pytest
 
 from koidaemon import keys
-from koidaemon.backends import linkr
+from koidaemon.backends import linkr, linkr_video
 from koidaemon.backends.base import Settings
 from koidaemon.errors import BackendError, ConfigError, InvalidRequest, Unsupported
 
@@ -886,6 +886,28 @@ def test_a_video_the_linkr_ends_stops_its_viewers(device, storage_backend):
     assert not view.running
     view.release()
     wait_until(lambda: device.codec_writes == [1, 0])
+
+
+def test_a_stalled_linkr_video_is_opened_again(device, storage_backend, monkeypatch):
+    monkeypatch.setattr(linkr_video, "STALL", 0.2)
+    monkeypatch.setattr(linkr_video, "START", 0.2)
+    # Two WebSockets send one frame each and then nothing.
+    device.media_stalls = 2
+    view = storage_backend.view_open()
+    frames = view.frames(timeout=5)
+    for _ in range(10):
+        next(frames)
+    assert device.media_sockets == 3
+    # The video mode was set once, not toggled.
+    assert device.codec_writes == [1]
+    view.release()
+    wait_until(lambda: device.codec_writes == [1, 0])
+
+
+def test_linkr_viewers_wait_for_the_video_to_be_opened_again(device, storage_backend):
+    view = storage_backend.view_open()
+    assert view.frame_timeout > linkr_video.START + linkr_video.STALL
+    view.release()
 
 
 def test_viewing_a_linkr_with_no_picture_fails(tmp_path, device):
