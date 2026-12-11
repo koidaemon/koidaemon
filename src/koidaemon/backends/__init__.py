@@ -17,6 +17,7 @@ from koidaemon.errors import ConfigError
 BACKENDS = {
     "dummy": "koidaemon.backends.dummy:DummyBackend",
     "jetkvm": "koidaemon.backends.jetkvm:JetKVMBackend",
+    "linkr": "koidaemon.backends.linkr:LinkrBackend",
     "nanokvm-usb": "koidaemon.backends.nanokvm_usb:NanoKVMUSBBackend",
     "pikvm": "koidaemon.backends.pikvm:PiKVMBackend",
     "raritan-legacy": "koidaemon.backends.raritan_legacy:RaritanLegacyBackend",

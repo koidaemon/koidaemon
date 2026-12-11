@@ -160,9 +160,12 @@ def test_example_configuration_is_valid(tmp_path):
     text = text.replace("/run/secrets/pikvm-b", str(tmp_path / "pikvm.secret"))
     text = text.replace("/run/secrets/switch", str(tmp_path / "pikvm.secret"))
     text = text.replace('ca_file = "pikvm-b.pem"', "")
+    text = text.replace("/run/secrets/linkr", str(tmp_path / "linkr.secret"))
+    (tmp_path / "linkr.secret").write_text("radxa_linkr_example\n")
+    text = text.replace('ca_file = "linkr.pem"', "")
     loaded = config.load(write_config(tmp_path, text))
     assert sorted(loaded.targets) == [
-        "dummy-a", "jetkvm-a", "nanokvm-usb-a", "pikvm-a", "pikvm-switch-a", "pikvm-switch-b",
-        "raritan-legacy-a",
+        "dummy-a", "jetkvm-a", "linkr-a", "nanokvm-usb-a", "pikvm-a", "pikvm-switch-a",
+        "pikvm-switch-b", "raritan-legacy-a",
     ]
     assert loaded.targets["pikvm-switch-a"].resource == loaded.targets["pikvm-switch-b"].resource
