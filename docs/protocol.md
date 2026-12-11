@@ -179,6 +179,32 @@ Needs `keyboard`.
 |---|---|---|
 | `key` | string | one key |
 
+### keyboard.media
+
+Needs `keyboard.media`.
+
+| Argument | Type | |
+|---|---|---|
+| `keys` | list of strings | media or system keys, pressed and released one after the other |
+
+These keys are not on a keyboard's key page, so they cannot be combined
+with other keys or held down. They are named by their browser
+[`KeyboardEvent.code`](https://www.w3.org/TR/uievents-code/),
+matched case-insensitively:
+
+- media: `AudioVolumeUp`, `AudioVolumeDown`, `AudioVolumeMute`,
+  `MediaPlayPause`, `MediaStop`, `MediaTrackNext`, `MediaTrackPrevious`,
+  `MediaSelect`, `Eject`
+- browser and applications: `BrowserBack`, `BrowserForward`,
+  `BrowserRefresh`, `BrowserStop`, `BrowserSearch`, `BrowserFavorites`,
+  `BrowserHome`, `LaunchMail`, `LaunchApp1` ("My Computer"),
+  `LaunchApp2` (calculator)
+- system: `Power` (the target's power button, as its operating system
+  sees it), `Sleep` and `WakeUp`
+
+A KVM that cannot send one of the keys asked for refuses the request as
+`unsupported`.
+
 ### mouse.move
 
 Needs `mouse`.

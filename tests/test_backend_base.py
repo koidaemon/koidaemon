@@ -27,6 +27,7 @@ class MinimalBackend(Backend):
     ("press", ([[4]],)),
     ("key_down", (4,)),
     ("key_up", (4,)),
+    ("media_press", (["Power"],)),
     ("mouse_move", (1, 2)),
     ("mouse_click", ("left", 1, None, None)),
     ("mouse_down", ("left",)),
@@ -102,6 +103,7 @@ def test_leftover_settings_are_reported():
 CAPABILITY_METHODS = {
     "snapshot": ("snapshot",),
     "keyboard": ("type_text", "press", "key_down", "key_up"),
+    "keyboard.media": ("media_press",),
     "mouse": ("mouse_move", "mouse_click", "mouse_down", "mouse_up", "mouse_scroll"),
     "storage.stick": ("storage_insert", "storage_eject", "storage_status"),
     "storage.cdrom": ("storage_insert", "storage_eject", "storage_status"),
