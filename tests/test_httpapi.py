@@ -10,7 +10,7 @@ import ssl
 
 import pytest
 
-from koidaemon import __version__
+from koidaemon import __version__, commands
 from koidaemon.client import Client
 from koidaemon.daemon import MAX_REQUEST, Daemon
 from koidaemon.errors import Busy, KoiError, Unsupported
@@ -57,6 +57,15 @@ def test_command(api, backend):
     status, reply = send(api, "POST", "/v1/command", command("keyboard.type", text="hi"))
     assert (status, reply) == (200, {"ok": True, "result": {}})
     assert backend.calls == [("type_text", "hi")]
+
+
+def test_watching_the_video_is_refused(api, backend):
+    # Its frames go only over the socket; the backend is never asked.
+    backend.capabilities |= {commands.VIDEO_VIEW}
+    status, reply = send(api, "POST", "/v1/command", command("video.view"))
+    assert status == 400 and reply["error"]["code"] == "invalid"
+    assert "socket" in reply["error"]["message"]
+    assert backend.calls == []
 
 
 def test_targets(api):
