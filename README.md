@@ -128,6 +128,9 @@ koictl storage insert --push-file disk.img
 koictl storage eject
 ```
 
+While `storage insert` uploads an image to the KVM, koictl prints its
+progress on standard error, every 5 percent, unless given `--quiet`.
+
 `-t NAME` picks the target instead of `KOI_TARGET`; `--socket` (or
 `KOID_SOCKET`) points at a socket other than the default. Results such as
 `status` are printed as JSON. `koictl info` gives koid's version, and
