@@ -39,6 +39,7 @@ it. Each capability needs its methods implemented
 | `keyboard.media` | `media_press` |
 | `mouse` | `mouse_move`, `mouse_click`, `mouse_down`, `mouse_up`, `mouse_scroll` |
 | `storage.stick`, `storage.cdrom` | `storage_insert`, `storage_eject`, `storage_status` |
+| `kvm.reset` | `kvm_reset` |
 
 A command a backend cannot do in a particular case raises `Unsupported`;
 a KVM that fails raises `BackendError`.
