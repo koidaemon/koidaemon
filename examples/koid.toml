@@ -22,6 +22,13 @@ wait = 30
 backend = "jetkvm"
 url = "http://192.0.2.40"
 
+# A board behind a Radxa Linkr.
+[targets.linkr-a]
+backend = "linkr"
+url = "https://192.0.2.50"
+token_file = "/run/secrets/linkr"
+ca_file = "linkr.pem"
+
 # A board behind a NanoKVM-USB plugged into this machine.
 [targets.nanokvm-usb-a]
 backend = "nanokvm-usb"
