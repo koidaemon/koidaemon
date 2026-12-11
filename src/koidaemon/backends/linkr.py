@@ -13,7 +13,9 @@ header, GET /api/public/snapshot for a JPEG of the screen and POST
 The public API has nothing for the Linkr's virtual media, so disk images
 go through the API its web interface uses (koidaemon.backends.
 linkr_storage), which needs the Linkr's own user and password.  Without
-password_file there is no USB storage.
+password_file there is no USB storage.  Watching the video goes through
+that API too (koidaemon.backends.linkr_video), so it needs password_file
+as well.
 
 From firmware 1.8.0 a Linkr presents .iso files as a CD and .img files as
 a USB stick, so koid stores an image under a name that gives the drive
@@ -54,6 +56,7 @@ import urllib.parse
 from koidaemon import commands, keys, tls
 from koidaemon.backends.base import Backend, Settings, Snapshot
 from koidaemon.backends.linkr_storage import INCOMPLETE, LinkrStorage
+from koidaemon.backends.linkr_video import LinkrView
 from koidaemon.errors import BackendError, ConfigError, InvalidRequest, Unsupported
 from koidaemon.images import jpeg_size
 from koidaemon.uploads import IMAGE_PREFIX, DiskImage, image_name
@@ -175,10 +178,19 @@ class LinkrBackend(Backend):
         self.storage: LinkrStorage | None = None
         if password is not None:
             self.storage = LinkrStorage(self.url, user, password, self._tls, self.timeout)
+            # Both the storage and the video use the Linkr's own login.
             # Whether it can present a CD depends on its firmware, which
             # takes a login to find out, so storage_insert() checks.
             self.capabilities = self.capabilities | {commands.STORAGE_STICK,
-                                                     commands.STORAGE_CDROM}
+                                                     commands.STORAGE_CDROM,
+                                                     commands.VIDEO_VIEW}
+        # The viewers' video, while anyone watches.  Viewers come and go
+        # alongside commands, and the video mode they need breaks the
+        # public snapshot, so the lock keeps the two apart.
+        self._view: LinkrView | None = None
+        self._view_lock = threading.Lock()
+        # Set by close(), after which no viewer may start the video again.
+        self._closed = False
         # The Linkr's model, serial number and firmware, read once with the
         # login the images take, so that status needs no login.
         self._device: dict | None = None
@@ -220,6 +232,14 @@ class LinkrBackend(Backend):
             self.storage_eject()
 
     def close(self) -> None:
+        # Waits for a viewer whose video is starting, which would otherwise
+        # be left running.
+        with self._view_lock:
+            self._closed = True
+            if self._view is not None:
+                # Puts the Linkr's video mode back.
+                self._view.shutdown()
+                self._view = None
         with self._http_lock:
             self._drop_connection()
 
@@ -356,6 +376,20 @@ class LinkrBackend(Backend):
         return status
 
     def snapshot(self) -> Snapshot:
+        # Hold the viewers' lock while deciding which snapshot to take, and
+        # taking it: a viewer starting meanwhile would switch the video
+        # mode under the public snapshot.
+        with self._view_lock:
+            view = self._live_view()
+            if view is None:
+                return self._snapshot()
+        # In the MJPEG mode the viewers need, the public snapshot fails.
+        data = view.latest(self.timeout)
+        self._screen = jpeg_size(data)
+        return Snapshot("jpeg", data, *self._screen)
+
+    def _snapshot(self) -> Snapshot:
+        """snapshot() while nobody watches."""
         data = self._call("GET", "snapshot")
         size = jpeg_size(data)
         if size is None:
@@ -374,6 +408,29 @@ class LinkrBackend(Backend):
         if self._screen is None:
             self.snapshot()
         return self._screen
+
+    def _live_view(self) -> LinkrView | None:
+        """The viewers' source while anyone watches.  The caller holds
+        _view_lock."""
+        if self._view is not None and not self._view.running:
+            self._view = None
+        return self._view
+
+    def view_open(self, fps: int | None = None) -> LinkrView:
+        # A viewer who comes while another's video is starting, which takes
+        # a few seconds, waits here and then joins it.  fps is not passed
+        # on: the Linkr's MJPEG has no frame rate setting that koid knows
+        # of, so each viewer is only sent fewer frames.
+        with self._view_lock:
+            if self._closed:
+                raise BackendError("%s is closed: koid is stopping" % self.target)
+            if self._view is not None and self._view.join():
+                return self._view
+            self._view = None
+            view = LinkrView(self.storage, self.url, self._tls, self.timeout, self.target)
+            view.start()
+            self._view = view
+            return view
 
     # ------------------------------------------------------------------
     # Keyboard

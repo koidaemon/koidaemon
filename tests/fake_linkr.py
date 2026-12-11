@@ -3,15 +3,17 @@
 # SPDX-License-Identifier: MIT
 
 """A stand-in for the Radxa Linkr: its public API, and the private API
-its web interface uses for disk images, answering as a Linkr running
-firmware 1.6.0 did."""
+its web interface uses for disk images and video, answering as a Linkr
+running firmware 1.6.0 did."""
 
 from __future__ import annotations
 
 import hashlib
 import http.server
 import json
+import socket
 import threading
+import urllib.parse
 
 from koidaemon import websocket
 from koidaemon.backends import linkr_storage as proto
@@ -97,6 +99,17 @@ class FakeLinkr:
         # How many mounts, unmounts and deletes to refuse for being busy.
         self.busy = 0
 
+        # Video: the device-wide mode (0 WebRTC, 1 MJPEG), every mode
+        # written, the media tokens handed out, and the JPEGs the media
+        # WebSocket sends in turn, the last one again and again.
+        self.codec = 0
+        self.codec_writes: list[int] = []
+        self.media_tokens: set[str] = set()
+        self.media_frames: list[bytes] = [make_jpeg(1920, 1080)]
+        self.media_subprotocols: list[str] = []
+        # Set to close the media WebSocket once every frame has gone.
+        self.media_close_after_frames = False
+
         fake = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -159,6 +172,10 @@ class FakeLinkr:
         if handler.path == "/ws" and handler.headers.get("Upgrade", "").lower() == "websocket":
             self._websocket(handler)
             return
+        if (handler.path.startswith("/ws/media?")
+                and handler.headers.get("Upgrade", "").lower() == "websocket"):
+            self._media(handler)
+            return
         length = int(handler.headers.get("Content-Length") or 0)
         body = handler.rfile.read(length) if length else b""
         self.headers.append(handler.headers)
@@ -167,6 +184,11 @@ class FakeLinkr:
             self._public(handler, method, body)
         elif handler.path == "/api/account/login" and method == "POST":
             self._login(handler, body)
+        elif handler.path in ("/api/video/codec", "/api/rtc/whep"):
+            if handler.headers.get("Authorization", "")[7:] not in self.jwts:
+                self._json(handler, 403, {"code": 403, "message": "No Permisson"})
+                return
+            self._video(handler, method, json.loads(body) if body else None)
         elif handler.path.startswith(("/api/storage/", "/api/usb/")):
             if handler.headers.get("Authorization", "")[7:] not in self.jwts:
                 self._json(handler, 403, {"code": 403, "message": "No Permisson"})
@@ -196,6 +218,10 @@ class FakeLinkr:
             return
         if method == "GET" and handler.path == "/api/public/snapshot":
             self.snapshots += 1
+            if self.codec != 0:
+                # As a real Linkr answers outside the WebRTC mode.
+                self._json(handler, 200, {"code": 1, "message": "snapshot failed"})
+                return
             data = self.snapshot_data or make_jpeg(*self.screen)
             self._send(handler, 200, data, "image/jpeg")
         elif method == "POST" and handler.path == "/api/public/control":
@@ -289,6 +315,76 @@ class FakeLinkr:
             luns.append({"index": index, "file": file, "read_only": cdrom, "cdrom": cdrom,
                          "removable": True, "media_present": bool(file)})
         return luns
+
+    def _video(self, handler, method: str, body) -> None:
+        if handler.path == "/api/video/codec" and method == "GET":
+            self._ok(handler, {"video_codec": self.codec})
+        elif handler.path == "/api/video/codec" and method == "POST":
+            self.codec = body["video_codec"]
+            self.codec_writes.append(self.codec)
+            self._ok(handler)
+        elif handler.path == "/api/rtc/whep" and method == "POST":
+            if body.get("offer") != "ws_mjpeg" or self.codec != 1:
+                self._json(handler, 200, {"code": 1, "message": "called Whep with error"})
+                return
+            token = "media-%d" % len(self.media_tokens)
+            self.media_tokens.add(token)
+            self._ok(handler, {"answer": token, "stream_id": 1})
+        else:
+            self._json(handler, 404, {"code": 404, "message": "Not Found"})
+
+    # The media WebSocket, for video.
+
+    def _media(self, handler) -> None:
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query)
+        token = (query.get("authorization") or [""])[0]
+        if token not in self.media_tokens:
+            self._json(handler, 403, {"code": 403, "message": "No Permisson"})
+            return
+        self.media_tokens.discard(token)
+        self.media_subprotocols.append(handler.headers.get("Sec-WebSocket-Protocol", ""))
+        handler.send_response(101)
+        handler.send_header("Upgrade", "websocket")
+        handler.send_header("Connection", "Upgrade")
+        handler.send_header("Sec-WebSocket-Protocol", "ws-media")
+        handler.send_header("Sec-WebSocket-Accept",
+                            websocket.accept_key(handler.headers["Sec-WebSocket-Key"]))
+        handler.end_headers()
+        handler.close_connection = True
+        closed = threading.Event()
+
+        def read() -> None:
+            try:
+                while True:
+                    opcode, payload = websocket.read_frame(handler.rfile)
+                    if opcode == websocket.OPCODE_CLOSE:
+                        with self._lock:
+                            handler.wfile.write(websocket.encode_frame(websocket.OPCODE_CLOSE,
+                                                                       payload))
+                        return
+            except (OSError, websocket.WebSocketError):
+                return
+            finally:
+                closed.set()
+
+        threading.Thread(target=read, daemon=True).start()
+        sent = 0
+        while not closed.is_set():
+            frames = self.media_frames
+            if sent >= len(frames) and self.media_close_after_frames:
+                # The reader thread's file keeps the socket open, so shut
+                # it down for the client to see the end.
+                handler.connection.shutdown(socket.SHUT_RDWR)
+                return
+            frame = frames[min(sent, len(frames) - 1)]
+            sent += 1
+            try:
+                with self._lock:
+                    handler.wfile.write(websocket.encode_frame(websocket.OPCODE_BINARY, frame))
+                    handler.wfile.flush()
+            except OSError:
+                return
+            closed.wait(0.01)
 
     # The WebSocket, for uploads.
 
