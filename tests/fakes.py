@@ -128,6 +128,14 @@ class RecordingBackend(Backend):
     def storage_eject(self):
         self._record("storage_eject")
 
+    def storage_delete(self, image):
+        if isinstance(image, LocalImage):
+            seen = image.path
+        else:
+            seen = ("described", image.name, image.size, image.digest())
+        self._record("storage_delete", seen)
+        return {"deleted": True}
+
     def storage_status(self):
         self._record("storage_status")
         return {"inserted": False, "image": None, "mode": "stick", "writable": False}

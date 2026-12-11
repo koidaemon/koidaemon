@@ -366,12 +366,17 @@ class FakeKVMD:
         self._ok(handler, {"image": {"name": name, "size": len(request.body), "written": 0}})
 
     def _route_msd_remove(self, handler, request) -> None:
+        if self.drive["connected"]:
+            self._fail(handler, "MsdConnectedError", "the drive is connected")
+            return
         name = request.query.get("image")
         if name not in self.images:
             self._fail(handler, "MsdUnknownImageError", "no such image")
             return
         del self.images[name]
         self.uploads.pop(name, None)
+        if self.drive["image"] == name:
+            self.drive["image"] = None
         self._ok(handler)
 
     def _route_msd_set_params(self, handler, request) -> None:

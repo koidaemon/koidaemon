@@ -566,6 +566,23 @@ class PiKVMBackend(Backend):
         self._disconnect(self._msd())
         self._inserted = False
 
+    def storage_delete(self, image: DiskImage) -> dict:
+        name = image_name(image.name, image.digest())
+        state = self._msd()
+        if name not in (state.get("storage") or {}).get("images", {}):
+            return {"deleted": False}
+        # kvmd removes no image at all while the drive is connected.
+        drive = state.get("drive") or {}
+        presented = (drive.get("image") or {}).get("name")
+        if drive.get("connected") and presented != name:
+            raise BackendError("the PiKVM cannot delete an image while it presents another "
+                               "(%s): eject that first" % presented)
+        if presented == name:
+            self._disconnect(state)
+            self._inserted = False
+        self._json("POST", "msd/remove", {"image": name})
+        return {"deleted": True}
+
     def storage_status(self) -> dict:
         drive = self._msd().get("drive") or {}
         image = drive.get("image") or {}

@@ -126,6 +126,11 @@ COMMANDS = {command.name: command for command in (
     )),
     Command("storage.eject", "disconnect the emulated USB drive", ANY_STORAGE),
     Command("storage.status", "what the emulated USB drive is presenting", ANY_STORAGE),
+    Command("storage.delete", "delete the KVM's stored copy of a disk image", ANY_STORAGE, (
+        Argument("image", str, "absolute path of the image, readable by koid"),
+        Argument("upload", dict, "the image's name, size and sha256, for a client that "
+                                 "cannot give a path koid can read"),
+    )),
 
     Command("kvm.reset", "reset the KVM device itself, not the target", KVM_RESET),
 )}
@@ -208,13 +213,14 @@ def _check_meaning(name: str, args: dict) -> None:
     if name == "mouse.scroll" and abs(args["notches"]) > MAX_SCROLL:
         raise InvalidRequest("notches must be within ±%d" % MAX_SCROLL)
 
-    if name == "storage.insert":
+    if name in ("storage.insert", "storage.delete"):
         if (args["image"] is None) == (args["upload"] is None):
-            raise InvalidRequest("storage.insert needs either image or upload")
+            raise InvalidRequest("%s needs either image or upload" % name)
         if args["image"] is not None and not os.path.isabs(args["image"]):
             raise InvalidRequest("image must be an absolute path (koid resolves it, not koictl)")
         if args["upload"] is not None:
             _check_upload(args["upload"])
+    if name == "storage.insert":
         if args["mode"] == "cdrom" and args["writable"]:
             raise InvalidRequest("a CD drive cannot be writable")
 

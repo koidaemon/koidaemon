@@ -15,7 +15,8 @@ from koidaemon import images, keys
 from koidaemon.backends import pikvm
 from koidaemon.backends.base import Settings
 from koidaemon.errors import BackendError, ConfigError, InvalidRequest, Unsupported
-from koidaemon.uploads import MIN_CD_SIZE, LocalImage, PushedImage, SendImage, UploadError
+from koidaemon.uploads import (MIN_CD_SIZE, LocalImage, PushedImage, SendImage, UploadError,
+                               image_name)
 
 from fake_kvmd import FakeKVMD, make_jpeg
 from fakes import make_certificate
@@ -600,6 +601,37 @@ def test_eject(kvmd, backend, image):
 def test_eject_when_nothing_is_inserted(kvmd, backend):
     backend.storage_eject()
     assert kvmd.calls("msd/set_connected") == []
+
+
+def test_delete(kvmd, backend, image):
+    insert(backend, image, "stick", False)
+    assert backend.storage_delete(LocalImage(image)) == {"deleted": True}
+    assert kvmd.drive["connected"] is False
+    assert stored_name(image) not in kvmd.images
+    assert not backend.holding
+
+
+def test_delete_while_another_image_is_presented(kvmd, backend, image, tmp_path):
+    insert(backend, image, "stick", False)
+    other = tmp_path / "other.img"
+    other.write_bytes(b"x" * pikvm.MIN_CD_SIZE)
+    insert(backend, other, "stick", False)
+    # kvmd would refuse it with an error of its own.
+    with pytest.raises(BackendError, match="eject that first"):
+        backend.storage_delete(LocalImage(image))
+    assert kvmd.calls("msd/remove") == []
+    # The target keeps what it has.
+    presented = image_name(other.name, hashlib.sha256(other.read_bytes()).hexdigest())
+    assert backend.storage_status()["image"] == presented
+    assert backend.holding
+    backend.storage_eject()
+    assert backend.storage_delete(LocalImage(image)) == {"deleted": True}
+    assert list(kvmd.images) == [presented]
+
+
+def test_delete_an_image_that_is_not_there(kvmd, backend, image):
+    assert backend.storage_delete(LocalImage(image)) == {"deleted": False}
+    assert kvmd.calls("msd/remove") == []
 
 
 def test_status_with_nothing_inserted(backend):

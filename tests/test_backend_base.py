@@ -37,11 +37,18 @@ class MinimalBackend(Backend):
     ("storage_insert", (pathlib.Path("/a.img"), "stick", False)),
     ("storage_eject", ()),
     ("storage_status", ()),
+    ("storage_delete", (pathlib.Path("/a.img"),)),
 ])
 def test_missing_methods_are_unsupported(method, args):
     backend = MinimalBackend("board", None)
     with pytest.raises(Unsupported, match="minimal"):
         getattr(backend, method)(*args)
+
+
+def test_a_backend_with_storage_may_not_delete_images():
+    # Such as jetkvm, so the message must not say it has no storage.
+    with pytest.raises(Unsupported, match="^minimal cannot delete stored images$"):
+        MinimalBackend("board", None).storage_delete(pathlib.Path("/a.img"))
 
 
 def test_defaults():

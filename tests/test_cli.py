@@ -4,6 +4,7 @@
 
 """koictl against a real daemon with a recording backend, and koid itself."""
 
+import hashlib
 import json
 import os
 import pathlib
@@ -96,6 +97,22 @@ def test_push_file(socket_path, backend, monkeypatch, tmp_path):
     assert koictl(socket_path, "storage", "insert", "--push-file", "disk.img") == 0
     assert backend.calls == [("storage_insert", ("pushed", "disk.img", b"d" * 6000),
                               "stick", False)]
+
+
+def test_storage_delete_sends_an_absolute_path(socket_path, backend, monkeypatch, tmp_path,
+                                               capsys):
+    monkeypatch.chdir(tmp_path)
+    assert koictl(socket_path, "storage", "delete", "disk.img") == 0
+    assert backend.calls == [("storage_delete", tmp_path / "disk.img")]
+    assert json.loads(capsys.readouterr().out) == {"deleted": True}
+
+
+def test_storage_delete_describes_a_pushed_file(socket_path, backend, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "disk.img").write_bytes(b"d" * 6000)
+    assert koictl(socket_path, "storage", "delete", "--push-file", "disk.img") == 0
+    digest = hashlib.sha256(b"d" * 6000).hexdigest()
+    assert backend.calls == [("storage_delete", ("described", "disk.img", 6000, digest))]
 
 
 def test_push_file_that_is_missing(socket_path, backend, tmp_path, capsys):
