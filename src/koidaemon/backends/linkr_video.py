@@ -13,10 +13,12 @@ In its MJPEG video mode a Linkr sends every frame as one JPEG in a binary
 message on its media WebSocket, so LinkrView hands them to the viewers
 as they are, with nothing to decode or encode.
 
-The video mode is the Linkr's own, shared by everyone watching it, and
-the public API's snapshot fails outside the WebRTC mode, so the mode is
-put back when the last viewer leaves, and snapshots come from the
-viewers' frames while anyone watches.
+The video mode is the Linkr's own, shared by everyone watching it.  It
+is left in MJPEG once a viewer has switched it: on firmware 1.6.0 and
+1.7.0, switching a Linkr back to WebRTC after it has sent MJPEG can hang
+its web server until it is power cycled (see docs/linkr.md).  The public
+API's snapshot fails outside the WebRTC mode, so snapshots then come
+from the video.
 
 A Linkr's media WebSocket sometimes stops sending: it sends one picture,
 or a few, and then nothing more while the connection stays open.  Its own
@@ -64,16 +66,16 @@ FRAME_TIMEOUT = 30.0
 
 
 class LinkrMedia:
-    """A Linkr's media WebSocket in its MJPEG video mode: opening it
-    changes the mode, closing it puts the mode back."""
+    """A Linkr's media WebSocket in its MJPEG video mode, which opening it
+    switches to, and leaves."""
 
     def __init__(self, storage: LinkrStorage, url: str, tls, timeout: float) -> None:
         self.storage = storage
         self.media_url = url.replace("http", "ws", 1) + "/ws/media"
         self.tls = tls
         self.timeout = timeout
-        # The video mode to put back on closing, if opening changed it.
-        self._prior_codec: int | None = None
+        # Whether the Linkr is in MJPEG, as opening leaves it.
+        self.in_mjpeg = False
         self._socket: WebSocket | None = None
 
     def _open_media(self) -> bytes:
@@ -98,14 +100,17 @@ class LinkrMedia:
     def _use_mjpeg(self) -> None:
         codec = self.storage.video_codec()
         if codec == MJPEG:
+            self.in_mjpeg = True
             return
-        LOG.info("switching the Linkr's video mode from %d to MJPEG for its viewers", codec)
-        self._prior_codec = codec
+        LOG.info("switching the Linkr's video mode from %d to MJPEG, where it will stay",
+                 codec)
         self.storage.set_video_codec(MJPEG)
+        self.in_mjpeg = True
         time.sleep(MODE_SETTLE)
 
     def _first_frame(self) -> bytes:
-        deadline = time.monotonic() + self.timeout
+        started = time.monotonic()
+        deadline = started + self.timeout
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -115,7 +120,11 @@ class LinkrMedia:
             except WebSocketTimeout:
                 break
             except WebSocketError as error:
-                raise BackendError("the Linkr's video stopped: %s" % error) from error
+                # With no HDMI signal, a Linkr sends nothing, and may close
+                # the WebSocket after 20 seconds or more.
+                raise BackendError("the Linkr sent no picture, and closed its video after "
+                                   "%.0f seconds (is the target sending video?)"
+                                   % (time.monotonic() - started)) from error
             if jpeg_size(message) is not None:
                 return message
         raise BackendError("the Linkr sent no picture within %g seconds (is the target "
@@ -125,12 +134,6 @@ class LinkrMedia:
         socket, self._socket = self._socket, None
         if socket is not None:
             socket.close()
-
-    def _restore_mode(self) -> None:
-        prior, self._prior_codec = self._prior_codec, None
-        if prior is not None:
-            LOG.info("putting the Linkr's video mode back to %d", prior)
-            self.storage.set_video_codec(prior)
 
 
 class LinkrView(LinkrMedia, FrameSource):
@@ -222,4 +225,3 @@ class LinkrView(LinkrMedia, FrameSource):
         reader, self._reader = self._reader, None
         if reader is not None and reader is not threading.current_thread():
             reader.join(timeout=10)
-        self._restore_mode()
