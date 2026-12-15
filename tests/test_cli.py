@@ -338,3 +338,13 @@ def test_http_api_with_tls(tmp_path):
     finally:
         http_api.stop()
     assert backend.calls == [("type_text", "tls")]
+
+
+@pytest.mark.parametrize("command", [cli.koid_main, cli.koictl_main])
+def test_version(command, monkeypatch, capsys):
+    # --version gives what setuptools-scm wrote into koidaemon/_version.py.
+    monkeypatch.setattr(cli, "__version__", "1.2+ci.g123")
+    with pytest.raises(SystemExit) as exit:
+        command(["--version"])
+    assert exit.value.code == 0
+    assert capsys.readouterr().out == "1.2+ci.g123\n"
