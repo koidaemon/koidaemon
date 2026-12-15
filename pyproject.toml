@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=64", "setuptools-scm>=8"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "koidaemon"
-version = "0.2.0"
+dynamic = ["version"]
 description = "A daemon that drives the keyboard, mouse, screen and USB storage of machines behind KVM-over-IP devices"
 readme = "README.md"
 license = { text = "MIT" }
@@ -28,3 +28,12 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.setuptools_scm]
+# The version comes from git describe: v0.1.0 gives 0.1.0, and commits
+# after it give something like 0.1.1.dev3+g1234abc.  A git archive, such
+# as GitHub's tarball of a commit, carries the same in .git_archival.txt.
+# A build without either can set it with SETUPTOOLS_SCM_PRETEND_VERSION,
+# and otherwise gets fallback_version rather than failing.
+version_file = "src/koidaemon/_version.py"
+fallback_version = "0+unknown"

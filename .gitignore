@@ -5,3 +5,5 @@ build/
 dist/
 .pytest_cache/
 .coverage
+# Written by setuptools-scm
+src/koidaemon/_version.py
