@@ -15,7 +15,7 @@ import time
 
 import pytest
 
-from koidaemon import commands, keys
+from koidaemon import __version__, commands, keys
 from koidaemon.backends.base import Snapshot
 from koidaemon.client import Client
 from koidaemon.daemon import MAX_REQUEST, Daemon
@@ -131,6 +131,11 @@ def test_targets(daemon):
     assert reply["result"] == {"targets": {"board": {
         "backend": "fake", "capabilities": sorted(commands.ALL_CAPABILITIES),
     }}}
+
+
+def test_info(daemon):
+    reply = daemon.handle({"command": "info"})
+    assert reply["result"] == {"version": __version__}
 
 
 @pytest.mark.parametrize("bad_request, code, message", [

@@ -56,7 +56,8 @@ for 60 seconds is given up on, and its connection closed.
 ## Over HTTP
 
 `POST /v1/command` takes a request as its body and returns the reply.
-`GET /v1/targets` is the `targets` command.
+`GET /v1/targets` is the `targets` command, and `GET /v1/info` the `info`
+command.
 
 A pushed storage image takes two requests. `POST /v1/command` with the
 `storage.insert` answers `{"ok": true, "send": SIZE}` if the KVM needs the
@@ -104,6 +105,17 @@ No target and no arguments. Returns the targets koid knows:
 ```json
 {"targets": {"board-a": {"backend": "raritan-legacy", "capabilities": ["keyboard", "mouse", "snapshot"], "host": "192.0.2.10", "port": 1}}}
 ```
+
+### info
+
+No target and no arguments. Returns koid's version, as `koid --version`
+gives it:
+
+```json
+{"version": "0.1.0"}
+```
+
+Older versions of koid answer `info` with an `invalid` error.
 
 ### status
 

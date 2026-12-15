@@ -178,6 +178,10 @@ class Client:
     def targets(self) -> dict:
         return self.call("targets")["targets"]
 
+    def info(self) -> dict:
+        """koid's version.  An older koid fails it as invalid."""
+        return self.call("info")
+
     def snapshot(self, target: str, format: str = "png") -> Snapshot:
         """A picture of the screen: png, jpeg, or native for whatever the
         KVM sends."""

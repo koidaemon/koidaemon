@@ -43,7 +43,7 @@ import threading
 import time
 from contextlib import contextmanager
 
-from koidaemon import commands, images
+from koidaemon import __version__, commands, images
 from koidaemon.backends.base import Backend
 from koidaemon.errors import Busy, InvalidRequest, KoiError, UnknownTarget, Unsupported
 from koidaemon.uploads import LocalImage, PushedImage, SendImage
@@ -229,6 +229,8 @@ class Daemon:
         name = request["command"]
         if name == "targets":
             return self._list_targets()
+        if name == "info":
+            return {"version": __version__}
 
         target = request.get("target")
         if not isinstance(target, str):
