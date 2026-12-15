@@ -460,8 +460,13 @@ class Daemon:
                 return
             if connection is not None:
                 connection.settimeout(None)
-            wfile.write(json.dumps(reply).encode() + b"\n")
-            wfile.flush()
+            try:
+                wfile.write(json.dumps(reply).encode() + b"\n")
+                wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                # The client hung up before its reply, such as a viewer
+                # that gave up waiting for the first frame.
+                return
             if channel.lost:
                 # Part of an image is still unread; nothing more on this
                 # connection can be understood.

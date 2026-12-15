@@ -758,6 +758,30 @@ def test_a_viewer_that_stops_reading_is_dropped(watched, monkeypatch, caplog):
     wait_for(lambda: "it read nothing for 0.2 seconds" in caplog.text)
 
 
+def test_a_viewer_that_hangs_up_before_any_frame(watched, monkeypatch, caplog, capfd):
+    backend, client, path = watched
+    caplog.set_level(logging.INFO, logger="koidaemon.daemon")
+    monkeypatch.setattr(mjpeg, "FRAME_TIMEOUT", 0.2)
+
+    def view_open():
+        # A video that has yet to send its first frame
+        backend.source = FrameSource("board")
+        return backend.source
+
+    backend.view_open = view_open
+    # A viewer that gives up before the first frame, so the first thing
+    # koid writes to it is the final reply.
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.connect(str(path))
+        connection.sendall(json.dumps(request("video.view")).encode() + b"\n")
+        wait_for(lambda: backend.source is not None)
+    wait_for(lambda: "no frame for 0.2 seconds" in caplog.text)
+    # koid carries on serving, with no traceback for the reply it could
+    # not send.
+    assert client.call("status", "board")["online"] is True
+    assert "Traceback" not in capfd.readouterr().err
+
+
 @pytest.mark.parametrize("seconds, text", [
     (0.4, "0s"), (59, "59s"), (60, "1m00s"), (3723, "1h02m03s"),
 ])
