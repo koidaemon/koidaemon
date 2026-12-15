@@ -17,7 +17,7 @@ import time
 
 import pytest
 
-from koidaemon import cli, commands, config, keys
+from koidaemon import __version__, cli, commands, config, keys
 from koidaemon.client import Client
 from koidaemon.daemon import Daemon
 from koidaemon.errors import BackendError
@@ -112,6 +112,9 @@ def test_results_are_printed_as_json(socket_path, capsys):
     assert koictl(socket_path, "targets", target=None) == 0
     targets = json.loads(capsys.readouterr().out)["targets"]
     assert sorted(targets) == ["board", "keys-only"]
+
+    assert koictl(socket_path, "info", target=None) == 0
+    assert json.loads(capsys.readouterr().out) == {"version": __version__}
 
     assert koictl(socket_path, "storage", "status") == 0
     assert json.loads(capsys.readouterr().out)["inserted"] is False
