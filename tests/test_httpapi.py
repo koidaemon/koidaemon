@@ -10,6 +10,7 @@ import ssl
 
 import pytest
 
+from koidaemon import __version__
 from koidaemon.client import Client
 from koidaemon.daemon import MAX_REQUEST, Daemon
 from koidaemon.errors import Busy, KoiError, Unsupported
@@ -62,6 +63,12 @@ def test_targets(api):
     status, reply = send(api, "GET", "/v1/targets")
     assert status == 200
     assert reply["result"]["targets"]["board"]["capabilities"] == ["keyboard", "snapshot"]
+
+
+def test_info(api):
+    status, reply = send(api, "GET", "/v1/info")
+    assert status == 200
+    assert reply["result"] == {"version": __version__}
 
 
 @pytest.mark.parametrize("token", [None, "wrong", TOKEN + "x"])
