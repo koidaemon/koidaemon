@@ -80,6 +80,7 @@ def koid_main(argv: list[str] | None = None) -> int:
             print("%s: %s" % (name, backend.name))
         return 0
 
+    LOG.info("koid %s starting", __version__)
     daemon = Daemon(settings.targets, settings.queue_timeout, settings.hold_timeout)
     try:
         daemon.listen(args.socket or settings.socket, settings.socket_mode,
