@@ -64,7 +64,7 @@ Every request carries the `X-KVMD-User` and `X-KVMD-Passwd` headers.
 
 | Command | kvmd API |
 |---|---|
-| `status` | `GET /api/streamer` |
+| `status` | `GET /api/streamer` and `GET /api/hid` |
 | `snapshot` | `GET /api/streamer/snapshot` |
 | `keyboard.type` | `POST /api/hid/print` (kvmd turns text into keys with `keymap`) |
 | `keyboard.press` | `POST /api/hid/events/send_key`: each key down in order, then up in reverse |
@@ -104,6 +104,13 @@ With no signal from the target, such as when it is off, these commands
 fail with "no video signal from the target" after those 10 seconds.
 `status` reports video only while the streamer happens to be running,
 since starting it just to look would make `status` slow.
+
+`status` also gives `hid`: whether the target takes keyboard and mouse
+reports, as kvmd last found. It turns false once a report cannot be
+sent or the target drops the USB link, such as when it is off or the
+cable is not in a host port, and only true again when a report gets
+through, so it can lag until the next key or mouse command. On a switch
+it is only given for the active port.
 
 To keep the streamer running all the time, at the cost of some CPU on the
 PiKVM, set this in its `/etc/kvmd/override.yaml`:

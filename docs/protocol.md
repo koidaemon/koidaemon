@@ -116,8 +116,8 @@ it, its capabilities and, with `mouse`, the mouse buttons it has:
 
 `video` is null when there is no signal or the KVM cannot tell without
 connecting. Backends may add fields of their own (raritan-legacy adds
-`port_name`; pikvm on a switch adds `port`, and `active` for whether the
-switch is on it, giving no video when not).
+`port_name`; pikvm adds `hid`, and on a switch `port`, and `active` for
+whether the switch is on it, giving no video when not).
 
 For a target that shares its KVM, `kvm` says who holds it, for how many
 seconds, and how many commands are waiting:
