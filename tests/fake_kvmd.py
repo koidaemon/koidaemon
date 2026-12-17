@@ -70,6 +70,8 @@ class FakeKVMD:
         # Keys and mouse buttons held down, as kvmd tracks them.
         self.held_keys: set[str] = set()
         self.held_buttons: set[str] = set()
+        # Whether kvmd could last send reports to the target.
+        self.hid_online = {"keyboard": True, "mouse": True}
         self.pongs: list[bytes] = []
         self._lock = threading.Lock()
 
@@ -266,6 +268,11 @@ class FakeKVMD:
                                          "error_msg": "Service Unavailable"})
 
     # Keyboard and mouse: accepted and recorded.
+
+    def _route_hid(self, handler, request) -> None:
+        self._ok(handler, {"enabled": True, "online": True, "busy": False,
+                           "keyboard": {"online": self.hid_online["keyboard"]},
+                           "mouse": {"online": self.hid_online["mouse"]}})
 
     def _route_hid_print(self, handler, request) -> None:
         self._ok(handler)

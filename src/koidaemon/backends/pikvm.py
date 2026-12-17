@@ -272,10 +272,19 @@ class PiKVMBackend(Backend):
         video = None
         if size is not None:
             video = {"width": size[0], "height": size[1]}
-        status = {"online": True, "video": video}
+        status = {"online": True, "video": video, "hid": self._hid()}
         if self.port is not None:
             status.update(port=self.port, active=True)
         return status
+
+    def _hid(self) -> dict:
+        """Whether the target takes keyboard and mouse reports, as kvmd
+        last found when it sent one: false once one could not be sent,
+        such as when the target is off or its USB cable is not plugged in.
+        """
+        state = self._json("GET", "hid")
+        return {device: bool((state.get(device) or {}).get("online"))
+                for device in ("keyboard", "mouse")}
 
     def _watch(self) -> WebSocket:
         """A connection to kvmd's WebSocket, which keeps its streamer running."""

@@ -142,20 +142,29 @@ def test_kvmd_error_messages_are_passed_on(kvmd, backend):
 # Status and screen
 # ----------------------------------------------------------------------
 
+HID_ONLINE = {"keyboard": True, "mouse": True}
+
+
 def test_status_while_the_streamer_runs(kvmd, backend):
     kvmd.stream_forever = True
-    assert backend.status() == {"online": True, "video": {"width": 1920, "height": 1080}}
+    assert backend.status() == {"online": True, "video": {"width": 1920, "height": 1080},
+                                "hid": HID_ONLINE}
 
 
 def test_status_does_not_start_the_streamer(kvmd, backend):
-    assert backend.status() == {"online": True, "video": None}
+    assert backend.status() == {"online": True, "video": None, "hid": HID_ONLINE}
     assert kvmd.watch_count == 0
 
 
 def test_status_without_a_signal(kvmd, backend):
     kvmd.stream_forever = True
     kvmd.signal = None
-    assert backend.status() == {"online": True, "video": None}
+    assert backend.status() == {"online": True, "video": None, "hid": HID_ONLINE}
+
+
+def test_status_when_the_target_takes_no_reports(kvmd, backend):
+    kvmd.hid_online = {"keyboard": False, "mouse": True}
+    assert backend.status()["hid"] == {"keyboard": False, "mouse": True}
 
 
 def test_snapshot_watches_to_start_the_streamer(kvmd, backend):
@@ -708,7 +717,7 @@ def test_status_on_the_active_port(tmp_path, switch):
     switch.stream_forever = True
     backend = make_backend(tmp_path, switch.url, port="1.4")
     assert backend.status() == {"online": True, "video": {"width": 1920, "height": 1080},
-                                "port": "1.4", "active": True}
+                                "hid": HID_ONLINE, "port": "1.4", "active": True}
 
 
 def test_held_keys_and_buttons_hold_the_kvm(backend, kvmd):
