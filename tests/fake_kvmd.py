@@ -77,6 +77,9 @@ class FakeKVMD:
 
         # Mass storage.
         self.msd_enabled = True
+        # Whether the drive is in the USB gadget, as a GL.iNet's is not
+        # until virtual media is turned on.
+        self.msd_online = True
         self.images: dict[str, dict] = {}
         self.uploads: dict[str, bytes] = {}
         self.drive = {"image": None, "connected": False, "cdrom": False, "rw": False}
@@ -337,7 +340,8 @@ class FakeKVMD:
         drive = dict(self.drive)
         if drive["image"] is not None:
             drive["image"] = {"name": drive["image"], "size": self.images[drive["image"]]["size"]}
-        self._ok(handler, {"enabled": True, "online": True, "busy": False, "drive": drive,
+        self._ok(handler, {"enabled": True, "online": self.msd_online, "busy": False,
+                           "drive": drive,
                            "storage": {"images": self._listed_images(), "parts": {}}})
 
     def _listed_images(self) -> dict:

@@ -44,10 +44,10 @@ separate USB switch to set.
 ## Turn on virtual media
 
 GL.iNet ships the Comet X with its mass storage function left out of
-its USB device. Until it is turned on, kvmd accepts an image and says it
-is connected, but the target sees only a keyboard and mouse and no
-drive. Turn on virtual media once in the Comet's web interface, or with
-the API:
+its USB device. Until it is turned on, kvmd's `/api/msd` gives
+`"online": false` and koid refuses to insert an image, which the target
+would never see. Turn on virtual media once in the Comet's web
+interface, or with the API:
 
 ```sh
 curl -sk -X POST -H "X-KVMD-User: admin" -H "X-KVMD-Passwd: $PASSWORD" \

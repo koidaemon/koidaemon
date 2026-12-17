@@ -506,6 +506,10 @@ class PiKVMBackend(Backend):
         digest = image.digest()
 
         state = self._msd()
+        if not state.get("online"):
+            # kvmd would take the image, but the target would see no drive.
+            raise BackendError("%s has no mass storage drive on its USB gadget (on a "
+                               "GL.iNet, turn on virtual media)" % self.url)
         self._disconnect(state)
 
         name = image_name(image.name, digest)
