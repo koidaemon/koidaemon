@@ -167,6 +167,11 @@ def test_status_when_the_target_takes_no_reports(kvmd, backend):
     assert backend.status()["hid"] == {"keyboard": False, "mouse": True}
 
 
+def test_status_of_a_gl_inet_without_a_usb_host(kvmd, backend):
+    kvmd.hid_connected = False
+    assert backend.status()["hid"] == {"keyboard": True, "mouse": True, "connected": False}
+
+
 def test_snapshot_watches_to_start_the_streamer(kvmd, backend):
     kvmd.signal = (1024, 768)
     snapshot = backend.snapshot()

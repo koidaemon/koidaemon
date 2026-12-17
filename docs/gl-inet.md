@@ -65,8 +65,7 @@ while nothing is running. `GET /api/system/otg_functions` shows it, and
 `GET /api/hid` on the Comet X has `connected`: whether a host has found
 the KVM's USB device on the active port. False with a target on that
 port means the cable is in the wrong socket, or the target's USB port is
-not a working host. koid's `status` gives kvmd's `hid` view of the
-keyboard and mouse.
+not a working host. koid's `status` passes it on as `hid.connected`.
 
 `GET /api/switch` also has `usb_otg.links` and `video.links`, one per
 port, but they can read false while the video works, so do not rely on

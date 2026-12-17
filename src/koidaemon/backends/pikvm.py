@@ -283,8 +283,13 @@ class PiKVMBackend(Backend):
         such as when the target is off or its USB cable is not plugged in.
         """
         state = self._json("GET", "hid")
-        return {device: bool((state.get(device) or {}).get("online"))
-                for device in ("keyboard", "mouse")}
+        hid = {device: bool((state.get(device) or {}).get("online"))
+               for device in ("keyboard", "mouse")}
+        # GL.iNet's kvmd also says whether a host has enumerated its USB
+        # device; PiKVM's gives null.
+        if state.get("connected") is not None:
+            hid["connected"] = bool(state["connected"])
+        return hid
 
     def _watch(self) -> WebSocket:
         """A connection to kvmd's WebSocket, which keeps its streamer running."""

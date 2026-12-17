@@ -72,6 +72,8 @@ class FakeKVMD:
         self.held_buttons: set[str] = set()
         # Whether kvmd could last send reports to the target.
         self.hid_online = {"keyboard": True, "mouse": True}
+        # A GL.iNet's USB link to the target; PiKVM gives None.
+        self.hid_connected: bool | None = None
         self.pongs: list[bytes] = []
         self._lock = threading.Lock()
 
@@ -274,6 +276,7 @@ class FakeKVMD:
 
     def _route_hid(self, handler, request) -> None:
         self._ok(handler, {"enabled": True, "online": True, "busy": False,
+                           "connected": self.hid_connected,
                            "keyboard": {"online": self.hid_online["keyboard"]},
                            "mouse": {"online": self.hid_online["mouse"]}})
 
