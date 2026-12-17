@@ -156,6 +156,13 @@ image before powering the target on, or make the target re-enumerate it
 drive: on Linux, `CONFIG_BLK_DEV_SD` for a stick and `CONFIG_BLK_DEV_SR`
 for a CD.
 
+kvmd's drive is only seen by the target while its mass storage function
+is part of the PiKVM's USB device; kvmd's `/api/msd` says so as
+`online`. A GL.iNet KVM leaves it out until virtual media is turned on in
+its settings (`start_cdrom` in `GET /api/system/otg_functions`), and
+until then kvmd accepts an image the target never sees. koid refuses to
+insert one while `online` is false.
+
 Uploaded images stay on the PiKVM, so inserting the same image again is
 quick. koid does not delete old ones; remove them in the PiKVM's web
 interface when its storage fills up.

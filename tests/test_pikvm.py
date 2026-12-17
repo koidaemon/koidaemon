@@ -577,6 +577,14 @@ def test_storage_disabled(kvmd, backend, image):
         backend.storage_status()
 
 
+def test_storage_offline(kvmd, backend, image):
+    kvmd.msd_online = False
+    with pytest.raises(BackendError, match="no mass storage drive on its USB gadget"):
+        insert(backend, image, "stick", False)
+    assert kvmd.calls("msd/write") == []
+    assert kvmd.calls("msd/set_connected") == []
+
+
 def test_eject(kvmd, backend, image):
     insert(backend, image, "stick", False)
     backend.storage_eject()
