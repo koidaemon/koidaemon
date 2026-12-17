@@ -110,8 +110,10 @@ since starting it just to look would make `status` slow.
 reports, as kvmd last found. It turns false once a report cannot be
 sent or the target drops the USB link, such as when it is off or the
 cable is not in a host port, and only true again when a report gets
-through, so it can lag until the next key or mouse command. On a switch
-it is only given for the active port.
+through, so it can lag until the next key or mouse command. A GL.iNet
+KVM also gives `connected`: whether a host has found its USB device at
+all, which is false when the cable is in the wrong port. On a switch
+these are only given for the active port.
 
 To keep the streamer running all the time, at the cost of some CPU on the
 PiKVM, set this in its `/etc/kvmd/override.yaml`:
