@@ -462,14 +462,16 @@ class PiKVMBackend(Backend):
             self._json("POST", "msd/set_connected", {"connected": "0"})
 
     def _upload(self, image: DiskImage, name: str) -> None:
-        LOG.info("%s: uploading %s (%d bytes) as %s", self.target, image.name, image.size, name)
         headers = {
             "Content-Type": "application/octet-stream",
             "Content-Length": str(image.size),
         }
         # kvmd deletes an image whose upload stops short.
         query = {"image": name, "remove_incomplete": "1"}
+        # A client pushing the image over HTTP is only asked for it here,
+        # and sends it in a second request that comes back to this point.
         contents = image.open()
+        LOG.info("%s: uploading %s (%d bytes) as %s", self.target, image.name, image.size, name)
         try:
             self._json("POST", "msd/write", query, body=contents, headers=headers)
         except UploadError:

@@ -4,6 +4,7 @@
 
 import hashlib
 import io
+import logging
 import pathlib
 import ssl
 import time
@@ -14,7 +15,7 @@ from koidaemon import images, keys
 from koidaemon.backends import pikvm
 from koidaemon.backends.base import Settings
 from koidaemon.errors import BackendError, ConfigError, InvalidRequest, Unsupported
-from koidaemon.uploads import MIN_CD_SIZE, LocalImage, PushedImage, UploadError
+from koidaemon.uploads import MIN_CD_SIZE, LocalImage, PushedImage, SendImage, UploadError
 
 from fake_kvmd import FakeKVMD, make_jpeg
 from fakes import make_certificate
@@ -600,6 +601,21 @@ def test_insert_a_pushed_image(kvmd, backend):
     assert status["image"] == name
     assert kvmd.uploads[name] == contents
     assert image.reader.finished
+
+
+def test_an_image_sent_in_another_request_is_uploaded_once(kvmd, backend, caplog):
+    contents = b"a" * 100000
+
+    def receive(size):
+        raise SendImage(size)
+
+    image = PushedImage("disk image.img", len(contents), hashlib.sha256(contents).hexdigest(), receive)
+    with caplog.at_level(logging.INFO), pytest.raises(SendImage):
+        backend.storage_insert(image, "stick", False)
+    with caplog.at_level(logging.INFO):
+        backend.storage_insert(pushed(contents), "stick", False)
+    assert caplog.text.count("uploading") == 1
+    assert len(kvmd.calls("msd/write")) == 1
 
 
 def test_a_pushed_image_already_on_the_pikvm_is_not_read(kvmd, backend, image):

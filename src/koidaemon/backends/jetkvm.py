@@ -831,7 +831,6 @@ class JetKVMBackend(Backend):
                                % (self.url, getattr(error, "reason", error))) from error
 
     async def _upload(self, session: _Session, image: DiskImage, name: str) -> None:
-        LOG.info("%s: uploading %s (%d bytes) as %s", self.target, image.name, image.size, name)
         # A partial upload could be of other bytes under the same name, from
         # a pushed image that did not match its SHA-256.
         if name + PARTIAL in await self._files(session):
@@ -841,6 +840,7 @@ class JetKVMBackend(Backend):
             raise BackendError("%s has %d bytes free, too few for %s"
                                % (self.url, space["bytesFree"], image.name))
         contents = await asyncio.to_thread(image.open)
+        LOG.info("%s: uploading %s (%d bytes) as %s", self.target, image.name, image.size, name)
         try:
             start = await session.call("startStorageFileUpload", filename=name, size=image.size)
             try:
