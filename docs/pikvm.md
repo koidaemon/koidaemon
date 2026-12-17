@@ -54,7 +54,8 @@ until kvmd says it has, then waits `switch_settle` seconds for the target
 to find its keyboard and drive. The targets of one switch share a queue,
 and a target with keys held or an image inserted keeps the switch on its
 port until it lets them go: see "Sharing a KVM" in
-[protocol.md](protocol.md).
+[protocol.md](protocol.md). For a GL.iNet Comet X, see also
+[gl-inet.md](gl-inet.md).
 
 Only one koid may drive a KVM: two would switch ports under each other.
 
