@@ -10,6 +10,8 @@
     koi.call("keyboard.type", "board-a", text="root\\n")
     snapshot = koi.snapshot("board-a")
     koi.storage_insert("board-a", "installer.iso", mode="cdrom", push=True)
+    for jpeg in koi.view("board-a"):    # the socket only
+        ...
 
 Errors from the daemon are raised as the matching koidaemon.errors class.
 """
@@ -117,18 +119,23 @@ class Client:
             return self.call("storage.delete", target, image=str(path))
         return self.call("storage.delete", target, upload=_describe(path))
 
+    def _connect(self) -> socket.socket:
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        connection.settimeout(self.timeout)
+        try:
+            connection.connect(str(self.socket_path))
+        except OSError as error:
+            connection.close()
+            # Some errors, such as a path too long for a socket, have
+            # no strerror.
+            reason = error.strerror or str(error)
+            raise KoiError("cannot connect to koid at %s: %s"
+                           % (self.socket_path, reason)) from error
+        return connection
+
     def _call_socket(self, request: dict, image: pathlib.Path | None = None,
                      progress: Callable[[int, int], None] | None = None) -> dict:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-            connection.settimeout(self.timeout)
-            try:
-                connection.connect(str(self.socket_path))
-            except OSError as error:
-                # Some errors, such as a path too long for a socket, have
-                # no strerror.
-                reason = error.strerror or str(error)
-                raise KoiError("cannot connect to koid at %s: %s"
-                               % (self.socket_path, reason)) from error
+        with self._connect() as connection:
             try:
                 connection.sendall(json.dumps(request).encode() + b"\n")
                 with connection.makefile("rb") as replies:
@@ -191,6 +198,30 @@ class Client:
 
     def targets(self) -> dict:
         return self.call("targets")["targets"]
+
+    def view(self, target: str):
+        """Watch the target's video: yields each frame, a JPEG, until the
+        video ends, which raises the error koid gives.  Closing the
+        generator stops watching.  Only over the socket."""
+        if self.url:
+            raise KoiError("watching the video works only over koid's socket")
+        request = self._request("video.view", target, {})
+        with self._connect() as connection:
+            connection.sendall(json.dumps(request).encode() + b"\n")
+            with connection.makefile("rb") as replies:
+                while True:
+                    line = replies.readline()
+                    if not line:
+                        raise KoiError("koid closed the connection without replying")
+                    message = json.loads(line)
+                    size = message.get("frame") if isinstance(message, dict) else None
+                    if not isinstance(size, int):
+                        self._result(message)
+                        return
+                    frame = replies.read(size)
+                    if len(frame) != size:
+                        raise KoiError("koid closed the connection part way through a frame")
+                    yield frame
 
     def snapshot(self, target: str, format: str = "png") -> Snapshot:
         """A picture of the screen: png, jpeg, or native for whatever the

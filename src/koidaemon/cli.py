@@ -219,6 +219,13 @@ def _koictl_parser() -> argparse.ArgumentParser:
     kvm = commands.add_parser("kvm", help="the KVM device itself")
     kvm_actions = kvm.add_subparsers(dest="action", required=True)
     kvm_actions.add_parser("reset", help="reset the KVM device, not the target")
+
+    video = commands.add_parser("video", help="watch the target's video")
+    video_actions = video.add_subparsers(dest="action", required=True)
+    view = video_actions.add_parser(
+        "view", help="save the video as JPEG frames back to back (MJPEG) until "
+                     "interrupted; over the socket only")
+    view.add_argument("output", help='file to write, or "-" for standard output')
     return parser
 
 
@@ -318,6 +325,35 @@ def _save_snapshot(client: Client, target: str, output: str, chosen: str | None)
           file=sys.stderr)
 
 
+def _save_video(client: Client, target: str, output: str) -> None:
+    """Write the video's frames until Ctrl-C, or until whoever reads
+    standard output, such as ffplay, goes away.  The file is opened at the
+    first frame, so a target that cannot be watched leaves none behind."""
+    frames = client.view(target)
+    stream = None
+    saved = 0
+    try:
+        for frame in frames:
+            if stream is None:
+                stream = sys.stdout.buffer if output == "-" else open(output, "wb")
+            stream.write(frame)
+            stream.flush()
+            saved += 1
+    except KeyboardInterrupt:
+        pass
+    except BrokenPipeError:
+        if output != "-":
+            raise
+        # Keep Python from complaining at exit that it cannot flush
+        # standard output to the reader that went away.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    finally:
+        frames.close()
+        if stream is not None and output != "-":
+            stream.close()
+            print("saved %d frames to %s" % (saved, output), file=sys.stderr)
+
+
 def _client(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Client:
     if not args.url:
         return Client(args.socket)
@@ -342,6 +378,9 @@ def koictl_main(argv: list[str] | None = None) -> int:
     try:
         if name == "snapshot":
             _save_snapshot(client, target, args.output, args.format)
+            return 0
+        if name == "video.view":
+            _save_video(client, target, args.output)
             return 0
         if name == "storage.insert":
             progress = UploadProgress()

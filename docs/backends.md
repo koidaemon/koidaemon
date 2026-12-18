@@ -40,6 +40,7 @@ it. Each capability needs its methods implemented
 | `mouse` | `mouse_move`, `mouse_click`, `mouse_down`, `mouse_up`, `mouse_scroll` |
 | `storage.stick`, `storage.cdrom` | `storage_insert`, `storage_eject`, `storage_status` |
 | `kvm.reset` | `kvm_reset` |
+| `video.view` | `view_open` |
 
 `storage_delete` is optional: without it, `storage.delete` is refused as
 unsupported.
@@ -82,6 +83,14 @@ KVM cannot tell without looking, not a configured or remembered size.
   image the target can write to is no longer what its name says, so do
   not reuse one that was presented writable.
 - `koidaemon.images.jpeg_size()`: a JPEG's size without decoding it.
+- `koidaemon.mjpeg.FrameSource`: the video's frames, shared by everyone
+  watching, for `view_open()`. `MJPEGSource` is one fed by a process,
+  such as GStreamer with `multipartmux`. `view_open()` is called
+  alongside the target's other calls, not in turn with them, so that a
+  viewer never waits for a long command; the backend keeps the video
+  from clashing with `snapshot` itself. Watching neither selects the
+  target nor holds the KVM, so only a KVM that serves one target can
+  have `video.view`.
 - `koidaemon.websocket.WebSocket`: a small client with `send_text`,
   `send_binary`, messages to `on_message`, or kept for `receive()` with
   `keep_messages`.

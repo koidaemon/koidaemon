@@ -34,6 +34,7 @@ class MinimalBackend(Backend):
     ("mouse_up", ("left",)),
     ("mouse_scroll", (1,)),
     ("kvm_reset", ()),
+    ("view_open", ()),
     ("storage_insert", (pathlib.Path("/a.img"), "stick", False)),
     ("storage_eject", ()),
     ("storage_status", ()),
@@ -110,6 +111,7 @@ CAPABILITY_METHODS = {
     "storage.stick": ("storage_insert", "storage_eject", "storage_status"),
     "storage.cdrom": ("storage_insert", "storage_eject", "storage_status"),
     "kvm.reset": ("kvm_reset",),
+    "video.view": ("view_open",),
 }
 
 

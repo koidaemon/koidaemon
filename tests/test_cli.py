@@ -170,6 +170,47 @@ def test_push_file_that_is_missing(socket_path, backend, tmp_path, capsys):
     assert backend.calls == []
 
 
+class TwoFrames:
+    """A video of two frames that then ends."""
+
+    viewers = 1
+    running = False
+
+    def frames(self, timeout):
+        yield b"one"
+        yield b"two"
+
+    def release(self):
+        pass
+
+
+@pytest.fixture
+def viewable(backend):
+    backend.view_open = TwoFrames
+
+
+def test_video_view_saves_the_frames(socket_path, viewable, tmp_path, capsys):
+    output = tmp_path / "video.mjpeg"
+    # The video ending is a failure: whoever watched wanted more.
+    assert koictl(socket_path, "video", "view", str(output)) == cli.EXIT_FAILED
+    assert output.read_bytes() == b"onetwo"
+    err = capsys.readouterr().err
+    assert "saved 2 frames to %s" % output in err
+    assert "the video of board ended" in err
+
+
+def test_video_view_to_standard_output(socket_path, viewable, capsysbinary):
+    assert koictl(socket_path, "video", "view", "-") == cli.EXIT_FAILED
+    assert capsysbinary.readouterr().out == b"onetwo"
+
+
+def test_video_view_leaves_no_file_if_it_cannot_watch(socket_path, tmp_path):
+    output = tmp_path / "video.mjpeg"
+    assert koictl(socket_path, "video", "view", str(output),
+                  target="keys-only") == cli.EXIT_UNSUPPORTED
+    assert not output.exists()
+
+
 def test_results_are_printed_as_json(socket_path, capsys):
     assert koictl(socket_path, "status") == 0
     assert json.loads(capsys.readouterr().out)["online"] is True
