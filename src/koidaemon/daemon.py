@@ -26,7 +26,12 @@ docs/protocol.md lists the commands.
 storage.insert with "upload" instead of "image" has the client send the
 image's contents: if the KVM needs them, koid answers {"ok": true,
 "send": SIZE} first, the client sends exactly SIZE bytes, and koid then
-sends the reply.
+sends the reply.  storage.delete takes "upload" too, but never asks for
+the contents.
+
+A request with "progress": true also hears how an upload to the KVM is
+going, as {"ok": true, "progress": {"done": BYTES, "total": BYTES}} lines
+before the reply.
 """
 
 from __future__ import annotations
@@ -46,7 +51,7 @@ from contextlib import contextmanager
 from koidaemon import commands, images
 from koidaemon.backends.base import Backend
 from koidaemon.errors import Busy, InvalidRequest, KoiError, UnknownTarget, Unsupported
-from koidaemon.uploads import LocalImage, PushedImage, SendImage
+from koidaemon.uploads import MEGABYTE, LocalImage, PushedImage, SendImage
 
 LOG = logging.getLogger(__name__)
 
@@ -181,6 +186,19 @@ class _Device:
         elif not holding and self._holder is backend:
             LOG.info("%s: let go of the KVM", backend.target)
             self._holder = None
+
+
+def _no_contents(size: int):
+    raise InvalidRequest("storage.delete does not take an image's contents")
+
+
+def _described_image(args: dict) -> LocalImage | PushedImage:
+    """The image storage.delete names: one koid can read, or one the
+    client describes and never sends."""
+    if args["upload"] is None:
+        return LocalImage(pathlib.Path(args["image"]))
+    upload = args["upload"]
+    return PushedImage(upload["name"], upload["size"], upload["sha256"], _no_contents)
 
 
 class Daemon:
@@ -318,6 +336,8 @@ class Daemon:
             backend.storage_eject()
         elif name == "storage.status":
             return backend.storage_status()
+        elif name == "storage.delete":
+            return backend.storage_delete(_described_image(args))
         elif name == "kvm.reset":
             backend.kvm_reset()
         else:
@@ -326,12 +346,15 @@ class Daemon:
         return {}
 
     def _insert(self, backend: Backend, args: dict, receive) -> dict:
+        send = getattr(receive, "send_progress", None)
         if args["upload"] is None:
             image = LocalImage(pathlib.Path(args["image"]))
+            image.progress = _Progress(backend.target, image.name, send)
             return backend.storage_insert(image, args["mode"], args["writable"])
 
         upload = args["upload"]
         image = PushedImage(upload["name"], upload["size"], upload["sha256"], receive)
+        image.progress = _Progress(backend.target, image.name, send)
         try:
             return backend.storage_insert(image, args["mode"], args["writable"])
         finally:
@@ -401,6 +424,8 @@ class Daemon:
             except ValueError:
                 reply = {"ok": False, "error": {"code": "invalid", "message": "not JSON"}}
             else:
+                channel.wants_progress = isinstance(request, dict) and \
+                    request.get("progress") is True
                 reply = self.handle(request, channel)
             if connection is not None:
                 connection.settimeout(None)
@@ -420,6 +445,7 @@ class _SocketChannel:
         self._wfile = wfile
         self._connection = connection
         self.lost = False
+        self.wants_progress = False
 
     def __call__(self, size: int):
         self._wfile.write(json.dumps({"ok": True, "send": size}).encode() + b"\n")
@@ -427,6 +453,34 @@ class _SocketChannel:
         if self._connection is not None:
             self._connection.settimeout(UPLOAD_IDLE_TIMEOUT)
         return self._rfile
+
+    def send_progress(self, done: int, total: int) -> None:
+        if self.wants_progress:
+            message = {"ok": True, "progress": {"done": done, "total": total}}
+            self._wfile.write(json.dumps(message).encode() + b"\n")
+            self._wfile.flush()
+
+
+class _Progress:
+    """Passes on how an upload is going, at most once a percent, to a
+    client that asked, and logs it every ten percent."""
+
+    def __init__(self, target: str, name: str, send) -> None:
+        self._target = target
+        self._name = name
+        self._send = send
+        self._percent: int | None = None
+
+    def __call__(self, done: int, total: int) -> None:
+        percent = done * 100 // total if total else 100
+        if percent == self._percent:
+            return
+        if self._percent is None or percent // 10 != self._percent // 10:
+            LOG.info("%s: %s %d%% uploaded (%d of %d MB)", self._target, self._name,
+                     percent, done // MEGABYTE, total // MEGABYTE)
+        self._percent = percent
+        if self._send is not None:
+            self._send(done, total)
 
 
 def _connection_lost(receive) -> None:

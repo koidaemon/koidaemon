@@ -73,6 +73,54 @@ def test_commands_reach_the_backend(daemon, backend, command, args, call):
     assert backend.calls == [call]
 
 
+def test_upload_progress_over_the_socket(served, backend, tmp_path, monkeypatch):
+    _daemon, client, _path = served
+
+    def insert(image, mode, writable):
+        for done in (0, 40, 41, 100):
+            image.progress(done, 1000)
+        return {"inserted": True}
+
+    monkeypatch.setattr(backend, "storage_insert", insert)
+    heard = []
+    result = client.storage_insert("board", tmp_path / "disk.img",
+                                   progress=lambda done, total: heard.append((done, total)))
+    assert result == {"inserted": True}
+    # 40 and 41 bytes are both 4 percent: only the first is passed on.
+    assert heard == [(0, 1000), (40, 1000), (100, 1000)]
+
+
+def test_no_progress_unless_asked(served, backend, tmp_path, monkeypatch):
+    _daemon, client, path = served
+
+    def insert(image, mode, writable):
+        image.progress(500, 1000)
+        return {"inserted": True}
+
+    monkeypatch.setattr(backend, "storage_insert", insert)
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.connect(str(path))
+        request = {"command": "storage.insert", "target": "board",
+                   "args": {"image": str(tmp_path / "disk.img")}}
+        connection.sendall(json.dumps(request).encode() + b"\n")
+        with connection.makefile("rb") as replies:
+            assert json.loads(replies.readline()) == {"ok": True,
+                                                      "result": {"inserted": True}}
+
+
+def test_storage_delete_by_path(daemon, backend):
+    reply = daemon.handle(request("storage.delete", image="/images/disk.img"))
+    assert reply == {"ok": True, "result": {"deleted": True}}
+    assert backend.calls == [("storage_delete", pathlib.Path("/images/disk.img"))]
+
+
+def test_storage_delete_by_description(daemon, backend):
+    upload = {"name": "disk.img", "size": 600, "sha256": "ab" * 32}
+    reply = daemon.handle(request("storage.delete", upload=upload))
+    assert reply["ok"]
+    assert backend.calls == [("storage_delete", ("described", "disk.img", 600, "ab" * 32))]
+
+
 def test_a_button_the_mouse_lacks_is_unsupported(daemon, backend):
     backend.mouse_buttons = ("left", "right", "middle")
     reply = daemon.handle(request("mouse.click", button="forward"))

@@ -53,6 +53,22 @@ does not keep an image that fails the check. If the KVM fails part way,
 koid still reads the rest before replying. A client that stops sending
 for 60 seconds is given up on, and its connection closed.
 
+### Upload progress
+
+A `storage.insert` request with `"progress": true` beside `command`,
+`target` and `args` also hears how the upload to the KVM is going, if
+there is one: before the reply, koid sends lines such as
+
+```json
+{"ok": true, "progress": {"done": 1953497088, "total": 3901751296}}
+```
+
+with how many bytes of the image the KVM has, at most once for each
+percent. An upload that carries on from where an earlier one stopped
+starts part way. Only the socket does this; over HTTP the reply comes
+alone. koictl asks for it and prints `progress  45 % (1674 MB)` lines on
+standard error, with a megabyte of 1,048,576 bytes as LAVA counts one.
+
 ## Over HTTP
 
 `POST /v1/command` takes a request as its body and returns the reply.
@@ -268,6 +284,24 @@ Needs `storage.stick` or `storage.cdrom`:
 ```json
 {"inserted": true, "image": "koid-0123456789ab-installer.iso", "mode": "cdrom", "writable": false}
 ```
+
+### storage.delete
+
+Needs `storage.stick` or `storage.cdrom`.
+
+| Argument | Type | |
+|---|---|---|
+| `image` | string | absolute path of the image on the machine running koid |
+| `upload` | object | instead of `image`: the image's `name`, `size` and `sha256`, as for `storage.insert` |
+
+Give either `image` or `upload`; the image is named the same way as when
+it was inserted. Deletes the copy of it that the KVM keeps after
+`storage.insert`, and any upload of it that stopped part way, ejecting it
+first if it is being presented. With `upload`, koid never asks for the
+contents. Other images are left alone. Returns `{"deleted": true}`, or
+`false` if the KVM had no copy.
+
+A backend that does not keep images refuses it as `unsupported`.
 
 ### kvm.reset
 
