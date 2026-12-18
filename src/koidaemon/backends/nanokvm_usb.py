@@ -39,12 +39,14 @@ import select
 import subprocess
 import tempfile
 import termios
+import threading
 import time
 
 from koidaemon import commands, keys
 from koidaemon.backends.base import Backend, Settings, Snapshot
 from koidaemon.errors import BackendError, ConfigError, InvalidRequest, Unsupported
 from koidaemon.images import jpeg_size
+from koidaemon.mjpeg import MJPEGSource
 
 LOG = logging.getLogger(__name__)
 
@@ -182,7 +184,7 @@ def to_mouse_range(position: int, size: int) -> int:
 class NanoKVMUSBBackend(Backend):
     name = "nanokvm-usb"
     capabilities = frozenset((commands.SNAPSHOT, commands.KEYBOARD, commands.KEYBOARD_MEDIA,
-                              commands.MOUSE, commands.KVM_RESET))
+                              commands.MOUSE, commands.KVM_RESET, commands.VIDEO_VIEW))
     mouse_buttons = tuple(MOUSE_BUTTONS)
 
     def __init__(self, target: str, settings: Settings) -> None:
@@ -220,6 +222,11 @@ class NanoKVMUSBBackend(Backend):
         # The chip's settings, read once: they only change when someone
         # reprograms it, and reading them takes four round trips.
         self._chip: dict | None = None
+        # The viewers' video, while anyone watches.  Viewers come and go
+        # alongside commands, so the lock keeps one GStreamer on the
+        # capture device, theirs or a snapshot's.
+        self._view: MJPEGSource | None = None
+        self._view_lock = threading.Lock()
 
     @property
     def resource(self) -> str:
@@ -250,6 +257,9 @@ class NanoKVMUSBBackend(Backend):
             raise
 
     def close(self) -> None:
+        if self._view is not None:
+            self._view.shutdown()
+            self._view = None
         if self._fd is not None:
             os.close(self._fd)
             self._fd = None
@@ -440,6 +450,21 @@ class NanoKVMUSBBackend(Backend):
                     raise BackendError("the NanoKVM-USB did not come back after its reset")
 
     def snapshot(self) -> Snapshot:
+        with self._view_lock:
+            view = self._live_view()
+            if view is None:
+                data = self._capture()
+        if view is not None:
+            # The capture device is in use, so answer from the frames it
+            # is already sending.
+            data = view.latest(self.timeout)
+        size = jpeg_size(data)
+        if size is None:
+            return Snapshot("jpeg", data)
+        return Snapshot("jpeg", data, size[0], size[1])
+
+    def _capture(self) -> bytes:
+        """One frame from the capture device, with GStreamer."""
         if not os.access(self.video, os.F_OK):
             raise BackendError("%s does not exist" % self.video)
         if not os.access(self.video, os.R_OK | os.W_OK):
@@ -468,11 +493,35 @@ class NanoKVMUSBBackend(Backend):
                 output = result.stdout.decode("utf-8", "replace").strip()
                 raise BackendError("cannot capture %s: %s"
                                    % (self.video, output or "GStreamer wrote no frame"))
-            data = frames[-1].read_bytes()
-        size = jpeg_size(data)
-        if size is None:
-            return Snapshot("jpeg", data)
-        return Snapshot("jpeg", data, size[0], size[1])
+            return frames[-1].read_bytes()
+
+    def _live_view(self) -> MJPEGSource | None:
+        """The source of the viewers' frames while anyone watches.  The
+        caller holds _view_lock."""
+        if self._view is not None and not self._view.running:
+            self._view = None
+        return self._view
+
+    def view_open(self) -> MJPEGSource:
+        # A viewer who comes while another's video starts waits here, and
+        # then joins it rather than starting a second.
+        with self._view_lock:
+            if self._view is not None and self._view.join():
+                return self._view
+            self._view = None
+            if not os.access(self.video, os.R_OK | os.W_OK):
+                raise BackendError("cannot read %s" % self.video)
+            command = [
+                self.gst_launch, "-q",
+                "v4l2src", "device=%s" % self.video,
+                "!", "image/jpeg,width=%d,height=%d" % (self.width, self.height),
+                "!", "multipartmux", "boundary=koid",
+                "!", "fdsink", "fd=1",
+            ]
+            source = MJPEGSource(command, self.target)
+            source.start(self.timeout)
+            self._view = source
+            return source
 
     # ------------------------------------------------------------------
     # Keyboard

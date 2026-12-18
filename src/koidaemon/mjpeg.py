@@ -1,0 +1,197 @@
+# Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+#
+# SPDX-License-Identifier: MIT
+
+"""JPEG frames shared by everyone watching a target.
+
+A KVM's capture device serves one reader, so everyone watching a target
+has to share one source of frames.  A FrameSource keeps the latest frame
+and hands every frame to each viewer, and stops when the last viewer
+leaves.  MJPEGSource's frames come from a process that writes them as
+multipart output (for GStreamer, "... ! multipartmux boundary=koid !
+fdsink fd=1"); a backend can make its own FrameSource from another source.
+"""
+
+from __future__ import annotations
+
+import logging
+import subprocess
+import threading
+
+from koidaemon.errors import BackendError
+
+LOG = logging.getLogger(__name__)
+
+# A part's headers are small; anything longer is not multipart output.
+MAX_HEADERS = 4096
+# The largest frame to accept, far above a 1080p JPEG.
+MAX_FRAME = 32 * 1024 * 1024
+# How long a viewer waits for a frame before giving up on the stream.
+FRAME_TIMEOUT = 10.0
+# Every JPEG starts with this (SOI, start of image).
+JPEG_START = b"\xff\xd8"
+
+
+def read_part(stream) -> bytes | None:
+    """The body of the next part of multipart output with Content-Length
+    headers, or None at its end."""
+    length = None
+    seen = 0
+    while True:
+        line = stream.readline(MAX_HEADERS)
+        if not line:
+            return None
+        seen += len(line)
+        if seen > MAX_HEADERS:
+            raise ValueError("multipart headers too long")
+        line = line.strip()
+        if line.lower().startswith(b"content-length:"):
+            length = int(line.split(b":", 1)[1])
+        elif not line and length is not None:
+            break
+        # Anything else is the boundary line, other headers, or the blank
+        # line after the previous body.
+    if not 0 < length <= MAX_FRAME:
+        raise ValueError("bad frame length %d" % length)
+    body = stream.read(length)
+    if len(body) != length:
+        return None
+    return body
+
+
+class FrameSource:
+    """Frames for viewers.  A subclass gets them with publish() and
+    finish(), and stops getting them in _stop().  It starts with one
+    viewer, the one who opened it."""
+
+    def __init__(self, name: str) -> None:
+        self._name = name
+        self._changed = threading.Condition()
+        self._frame: bytes | None = None
+        self._sequence = 0
+        self._done = False
+        self._viewers = 1
+
+    @property
+    def running(self) -> bool:
+        return not self._done
+
+    @property
+    def viewers(self) -> int:
+        """How many are watching."""
+        with self._changed:
+            return self._viewers
+
+    def publish(self, frame: bytes) -> None:
+        with self._changed:
+            self._frame = frame
+            self._sequence += 1
+            self._changed.notify_all()
+
+    def finish(self) -> None:
+        """No more frames will come."""
+        with self._changed:
+            self._done = True
+            self._changed.notify_all()
+
+    def join(self) -> bool:
+        """Add a viewer.  False if the source has stopped, so a new
+        one is needed."""
+        with self._changed:
+            if self._done or self._viewers == 0:
+                return False
+            self._viewers += 1
+            return True
+
+    def release(self) -> None:
+        """A viewer has gone; stop after the last one."""
+        with self._changed:
+            self._viewers -= 1
+            last = self._viewers <= 0
+        if last:
+            self._stop()
+
+    def shutdown(self) -> None:
+        """Stop now, whoever is still watching."""
+        self.finish()
+        self._stop()
+
+    def latest(self, timeout: float) -> bytes:
+        """The newest frame, waiting for the first if there is none."""
+        with self._changed:
+            self._changed.wait_for(lambda: self._frame is not None or self._done, timeout)
+            if self._frame is None:
+                raise BackendError("no video frame from %s within %g seconds "
+                                   "(did it stop, or is nothing plugged in?)"
+                                   % (self._name, timeout))
+            return self._frame
+
+    def frames(self, timeout: float = FRAME_TIMEOUT):
+        """Yield each new frame, until the source stops or none comes
+        within timeout seconds."""
+        seen = 0
+        while True:
+            with self._changed:
+                self._changed.wait_for(lambda: self._sequence != seen or self._done, timeout)
+                if self._sequence == seen:
+                    return
+                seen = self._sequence
+                frame = self._frame
+            yield frame
+
+    def _stop(self) -> None:
+        self.finish()
+
+
+class MJPEGSource(FrameSource):
+    def __init__(self, command: list[str], name: str) -> None:
+        super().__init__(name)
+        self._command = command
+        self._process: subprocess.Popen | None = None
+
+    def start(self, timeout: float) -> None:
+        """Run the process and wait for its first frame."""
+        try:
+            self._process = subprocess.Popen(self._command, stdin=subprocess.DEVNULL,
+                                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError as error:
+            raise BackendError("cannot run %s: %s" % (self._command[0], error.strerror)) \
+                from error
+        threading.Thread(target=self._read, name="koid-mjpeg-%s" % self._name,
+                         daemon=True).start()
+        try:
+            self.latest(timeout)
+        except BaseException:
+            self._stop()
+            raise
+
+    def _read(self) -> None:
+        stream = self._process.stdout
+        try:
+            while True:
+                frame = read_part(stream)
+                if frame is None:
+                    break
+                if not frame.startswith(JPEG_START):
+                    # The MS2130's first frame after it is opened is the
+                    # tail of one: a viewer would get a broken first
+                    # picture, and a snapshot taken from it a torn one.
+                    LOG.debug("%s: dropped a frame that is not a whole JPEG", self._name)
+                    continue
+                self.publish(frame)
+        except (ValueError, OSError) as error:
+            LOG.warning("%s: the video stream broke: %s", self._name, error)
+        finally:
+            self.finish()
+
+    def _stop(self) -> None:
+        self.finish()
+        process = self._process
+        if process is None or process.poll() is not None:
+            return
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
