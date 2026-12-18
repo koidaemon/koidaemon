@@ -9,4 +9,4 @@ client in koidaemon.client ask it to type, click, take snapshots and present
 USB storage, with the same commands whatever the KVM.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
