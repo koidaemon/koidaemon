@@ -166,5 +166,6 @@ until then kvmd accepts an image the target never sees. koid refuses to
 insert one while `online` is false.
 
 Uploaded images stay on the PiKVM, so inserting the same image again is
-quick. koid does not delete old ones; remove them in the PiKVM's web
-interface when its storage fills up.
+quick. koid does not delete old ones by itself; remove them with `koictl
+storage delete IMAGE` or in the PiKVM's web interface when its storage
+fills up.

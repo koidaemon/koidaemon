@@ -6,6 +6,7 @@ import base64
 import grp
 import hashlib
 import json
+import logging
 import os
 import pathlib
 import socket
@@ -16,10 +17,13 @@ import time
 import pytest
 
 from koidaemon import commands, keys
+from koidaemon import daemon as daemon_module
 from koidaemon.backends.base import Snapshot
 from koidaemon.client import Client
-from koidaemon.daemon import MAX_REQUEST, Daemon
+from koidaemon.daemon import MAX_REQUEST, Daemon, duration
 from koidaemon.errors import BackendError, Busy, KoiError, UnknownTarget, Unsupported
+
+from koidaemon.mjpeg import FrameSource
 
 from fakes import FAKE_PNG, RecordingBackend, short_socket_path
 
@@ -71,6 +75,54 @@ def served(daemon):
 def test_commands_reach_the_backend(daemon, backend, command, args, call):
     assert daemon.handle(request(command, **args)) == {"ok": True, "result": {}}
     assert backend.calls == [call]
+
+
+def test_upload_progress_over_the_socket(served, backend, tmp_path, monkeypatch):
+    _daemon, client, _path = served
+
+    def insert(image, mode, writable):
+        for done in (0, 40, 41, 100):
+            image.progress(done, 1000)
+        return {"inserted": True}
+
+    monkeypatch.setattr(backend, "storage_insert", insert)
+    heard = []
+    result = client.storage_insert("board", tmp_path / "disk.img",
+                                   progress=lambda done, total: heard.append((done, total)))
+    assert result == {"inserted": True}
+    # 40 and 41 bytes are both 4 percent: only the first is passed on.
+    assert heard == [(0, 1000), (40, 1000), (100, 1000)]
+
+
+def test_no_progress_unless_asked(served, backend, tmp_path, monkeypatch):
+    _daemon, client, path = served
+
+    def insert(image, mode, writable):
+        image.progress(500, 1000)
+        return {"inserted": True}
+
+    monkeypatch.setattr(backend, "storage_insert", insert)
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.connect(str(path))
+        request = {"command": "storage.insert", "target": "board",
+                   "args": {"image": str(tmp_path / "disk.img")}}
+        connection.sendall(json.dumps(request).encode() + b"\n")
+        with connection.makefile("rb") as replies:
+            assert json.loads(replies.readline()) == {"ok": True,
+                                                      "result": {"inserted": True}}
+
+
+def test_storage_delete_by_path(daemon, backend):
+    reply = daemon.handle(request("storage.delete", image="/images/disk.img"))
+    assert reply == {"ok": True, "result": {"deleted": True}}
+    assert backend.calls == [("storage_delete", pathlib.Path("/images/disk.img"))]
+
+
+def test_storage_delete_by_description(daemon, backend):
+    upload = {"name": "disk.img", "size": 600, "sha256": "ab" * 32}
+    reply = daemon.handle(request("storage.delete", upload=upload))
+    assert reply["ok"]
+    assert backend.calls == [("storage_delete", ("described", "disk.img", 600, "ab" * 32))]
 
 
 def test_a_button_the_mouse_lacks_is_unsupported(daemon, backend):
@@ -612,3 +664,174 @@ def test_waiting_commands_run_in_turn(ports):
 
 def test_status_of_a_target_alone_on_its_kvm_has_no_queue(daemon):
     assert "kvm" not in daemon.handle(request("status"))["result"]
+
+
+# ----------------------------------------------------------------------
+# Watching the video over the socket
+# ----------------------------------------------------------------------
+
+class ViewedBackend(RecordingBackend):
+    """Its video is a FrameSource shared by everyone watching, as a real
+    backend's is, which starts with one frame; the test publishes more."""
+
+    def __init__(self):
+        super().__init__("board")
+        self.source: FrameSource | None = None
+        self.opened = 0
+
+    def view_open(self):
+        if self.source is not None and self.source.join():
+            return self.source
+        self.opened += 1
+        self.source = FrameSource("board")
+        self.source.publish(b"one")
+        return self.source
+
+
+def wait_for(condition, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.01)
+
+
+@pytest.fixture
+def watched():
+    """A served daemon whose target can be watched, its backend, a client
+    and the socket's path."""
+    backend = ViewedBackend()
+    daemon = Daemon({"board": backend, "keys-only": RecordingBackend(
+        "keys-only", capabilities={commands.KEYBOARD})})
+    path = short_socket_path()
+    daemon.listen(path)
+    thread = threading.Thread(target=daemon.serve_forever, args=(0.02,), daemon=True)
+    thread.start()
+    yield backend, Client(path), path
+    daemon.shutdown()
+    daemon.close()
+
+
+def test_frames_over_the_socket(watched, caplog):
+    backend, client, _ = watched
+    caplog.set_level(logging.INFO, logger="koidaemon.daemon")
+    frames = client.view("board")
+    assert next(frames) == b"one"
+    backend.source.publish(b"two" * 1000)
+    assert next(frames) == b"two" * 1000
+    frames.close()
+    # koid finds the viewer gone when it next sends a frame.
+    backend.source.publish(b"three")
+    wait_for(lambda: not backend.source.running)
+    assert "board: watching over the socket (1 watching)" in caplog.text
+    wait_for(lambda: "stopped watching over the socket after 0s: it went away" in caplog.text)
+
+
+def test_viewers_share_one_source(watched):
+    backend, client, _ = watched
+    first, second = client.view("board"), client.view("board")
+    assert next(first) == b"one" and next(second) == b"one"
+    assert backend.opened == 1 and backend.source.viewers == 2
+
+    first.close()
+    backend.source.publish(b"two")
+    assert next(second) == b"two"
+    wait_for(lambda: backend.source.viewers == 1)
+    assert backend.source.running
+
+    second.close()
+    backend.source.publish(b"three")
+    wait_for(lambda: not backend.source.running)
+
+
+def test_the_reply_follows_when_the_video_ends(watched):
+    backend, client, _ = watched
+    frames = client.view("board")
+    assert next(frames) == b"one"
+    backend.source.finish()
+    with pytest.raises(BackendError, match="the video of board ended"):
+        next(frames)
+
+
+def test_a_video_that_sends_nothing_ends(watched, monkeypatch):
+    backend, client, _ = watched
+    monkeypatch.setattr(FrameSource, "frame_timeout", 0.1)
+    frames = client.view("board")
+    assert next(frames) == b"one"
+    with pytest.raises(BackendError, match="no video frame from board for 0.1 seconds"):
+        next(frames)
+    assert not backend.source.running
+
+
+def test_watching_needs_the_capability(watched):
+    _, client, _ = watched
+    with pytest.raises(Unsupported):
+        next(client.view("keys-only"))
+    with pytest.raises(UnknownTarget):
+        next(client.view("nowhere"))
+
+
+def test_watching_only_on_the_socket():
+    backend = ViewedBackend()
+    reply = Daemon({"board": backend}).handle(request("video.view"))
+    assert reply["ok"] is False and reply["error"]["code"] == "invalid"
+    assert "socket" in reply["error"]["message"]
+    assert backend.opened == 0
+
+
+def test_a_url_client_cannot_watch():
+    with pytest.raises(KoiError, match="socket"):
+        next(Client(url="http://127.0.0.1:1", token="t").view("board"))
+
+
+def test_commands_run_while_someone_watches(watched):
+    backend, client, _ = watched
+    frames = client.view("board")
+    assert next(frames) == b"one"
+    client.call("keyboard.type", "board", text="x")
+    assert ("type_text", "x") in backend.calls
+    frames.close()
+
+
+def test_a_viewer_that_stops_reading_is_dropped(watched, monkeypatch, caplog):
+    backend, _, path = watched
+    caplog.set_level(logging.INFO, logger="koidaemon.daemon")
+    monkeypatch.setattr(daemon_module, "VIEWER_TIMEOUT", 0.2)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.connect(str(path))
+        connection.sendall(json.dumps(request("video.view")).encode() + b"\n")
+        wait_for(lambda: backend.source is not None)
+        # Far more than the socket holds, and never read.
+        backend.source.publish(b"x" * 8_000_000)
+        wait_for(lambda: not backend.source.running)
+    wait_for(lambda: "it read nothing for 0.2 seconds" in caplog.text)
+
+
+def test_a_viewer_that_hangs_up_before_any_frame(watched, monkeypatch, caplog, capfd):
+    backend, client, path = watched
+    caplog.set_level(logging.INFO, logger="koidaemon.daemon")
+    monkeypatch.setattr(FrameSource, "frame_timeout", 0.2)
+
+    def view_open():
+        # A video that has yet to send its first frame
+        backend.source = FrameSource("board")
+        return backend.source
+
+    backend.view_open = view_open
+    # A viewer that gives up before the first frame, so the first thing
+    # koid writes to it is the final reply.
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.connect(str(path))
+        connection.sendall(json.dumps(request("video.view")).encode() + b"\n")
+        wait_for(lambda: backend.source is not None)
+    wait_for(lambda: "no frame for 0.2 seconds" in caplog.text)
+    # koid carries on serving, with no traceback for the reply it could
+    # not send.
+    assert client.call("status", "board")["online"] is True
+    assert "Traceback" not in capfd.readouterr().err
+
+
+@pytest.mark.parametrize("seconds, text", [
+    (0.4, "0s"), (59, "59s"), (60, "1m00s"), (3723, "1h02m03s"),
+])
+def test_durations(seconds, text):
+    assert duration(seconds) == text

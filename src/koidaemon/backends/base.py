@@ -10,7 +10,8 @@ checked by koidaemon.commands, so a backend never sees malformed input.
 
 The daemon serialises calls per resource: one KVM device, which may serve
 several targets (a Raritan switch has many ports, but only one can be used
-at a time).  Two calls with the same resource never run at once.
+at a time).  Two calls with the same resource never run at once, except
+view_open(), which a viewer of the video makes whenever it likes.
 
 A target that keeps something on its KVM between calls, such as a key held
 down or a USB stick its machine is booting from, holds the KVM: while
@@ -196,6 +197,17 @@ class Backend:
     def kvm_reset(self) -> None:
         raise Unsupported("%s cannot be reset" % self.name)
 
+    def view_open(self):
+        """Add a viewer of the video, and return the koidaemon.mjpeg
+        FrameSource that everyone watching the target shares.  The viewer
+        reads its frames() and calls its release() when it is done.
+
+        Called alongside other calls, not in turn with them, so that a
+        viewer need not wait for a long command: the backend keeps the
+        video from clashing with the calls that use it, such as
+        snapshot."""
+        raise Unsupported("%s cannot show its video" % self.name)
+
     def storage_insert(self, image: DiskImage, mode: str, writable: bool) -> dict:
         """Present an image: a koidaemon.uploads.DiskImage, whose contents
         are only to be read (with open()) if the KVM does not have it."""
@@ -205,4 +217,11 @@ class Backend:
         raise Unsupported("%s cannot emulate USB storage" % self.name)
 
     def storage_status(self) -> dict:
+        raise Unsupported("%s cannot emulate USB storage" % self.name)
+
+    def storage_delete(self, image: DiskImage) -> dict:
+        """Delete the KVM's stored copy of an image, and any upload of it
+        that stopped part way, ejecting it first if it is presented.
+        Only the image's name, size and digest are used, never its
+        contents.  Returns {"deleted": whether there was anything}."""
         raise Unsupported("%s cannot emulate USB storage" % self.name)

@@ -487,7 +487,8 @@ class PiKVMBackend(Backend):
         contents = image.open()
         LOG.info("%s: uploading %s (%d bytes) as %s", self.target, image.name, image.size, name)
         try:
-            self._json("POST", "msd/write", query, body=contents, headers=headers)
+            self._json("POST", "msd/write", query, body=_Counted(contents, image.report),
+                       headers=headers)
         except UploadError:
             # Cut short on purpose; make sure nothing half-written stays.
             self._remove(name)
@@ -566,6 +567,18 @@ class PiKVMBackend(Backend):
         self._disconnect(self._msd())
         self._inserted = False
 
+    def storage_delete(self, image: DiskImage) -> dict:
+        name = image_name(image.name, image.digest())
+        state = self._msd()
+        if name not in (state.get("storage") or {}).get("images", {}):
+            return {"deleted": False}
+        # kvmd will not remove an image while the drive is connected.
+        if ((state.get("drive") or {}).get("image") or {}).get("name") == name:
+            self._disconnect(state)
+            self._inserted = False
+        self._json("POST", "msd/remove", {"image": name})
+        return {"deleted": True}
+
     def storage_status(self) -> dict:
         drive = self._msd().get("drive") or {}
         image = drive.get("image") or {}
@@ -582,6 +595,21 @@ def _has_signal(source: dict | None) -> bool:
     online with no signal, and its real_resolution says "no_signal"."""
     return (source is not None and bool(source.get("online"))
             and source.get("real_resolution") != "no_signal")
+
+
+class _Counted:
+    """A reader that says how much has been read from it."""
+
+    def __init__(self, stream, report) -> None:
+        self._stream = stream
+        self._report = report
+        self._done = 0
+
+    def read(self, size: int = -1) -> bytes:
+        data = self._stream.read(size)
+        self._done += len(data)
+        self._report(self._done)
+        return data
 
 
 def _remember(held: list[str], name: str) -> None:

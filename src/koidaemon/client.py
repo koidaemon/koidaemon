@@ -10,6 +10,8 @@
     koi.call("keyboard.type", "board-a", text="root\\n")
     snapshot = koi.snapshot("board-a")
     koi.storage_insert("board-a", "installer.iso", mode="cdrom", push=True)
+    for jpeg in koi.view("board-a"):    # the socket only
+        ...
 
 Errors from the daemon are raised as the matching koidaemon.errors class.
 """
@@ -24,6 +26,7 @@ import socket
 import ssl
 import urllib.error
 import urllib.request
+from typing import Callable
 
 from koidaemon.backends.base import Snapshot
 from koidaemon.config import DEFAULT_SOCKET
@@ -63,13 +66,14 @@ class Client:
             request["target"] = target
         return request
 
-    def _send(self, request: dict, image: pathlib.Path | None = None) -> dict:
+    def _send(self, request: dict, image: pathlib.Path | None = None,
+              progress: Callable[[int, int], None] | None = None) -> dict:
         if self.url:
             reply = self._call_http(request)
             if image is not None and "send" in reply:
                 reply = self._upload_http(request, image)
             return reply
-        return self._call_socket(request, image)
+        return self._call_socket(request, image, progress)
 
     @staticmethod
     def _result(reply: dict) -> dict:
@@ -80,48 +84,65 @@ class Client:
         raise error_class(error.get("message", "unknown error"))
 
     def storage_insert(self, target: str, image: str | os.PathLike, mode: str = "stick",
-                       writable: bool = False, push: bool = False) -> dict:
+                       writable: bool = False, push: bool = False,
+                       progress: Callable[[int, int], None] | None = None) -> dict:
         """Present a disk image to the target as a USB stick or CD.
 
         Without push, koid opens the file itself, so it must see it at the
         same path.  With push, the file's contents are sent to koid, and
         only if the KVM does not already have them.
+
+        progress(done, total), if given, hears how the upload to the KVM
+        is going, in bytes; only over the socket.
         """
         path = pathlib.Path(image).resolve()
         args = {"mode": mode, "writable": writable}
-        if not push:
+        if push:
+            args["upload"] = _describe(path)
+        else:
             args["image"] = str(path)
-            return self.call("storage.insert", target, **args)
-
-        try:
-            args["upload"] = {
-                "name": path.name,
-                "size": path.stat().st_size,
-                "sha256": file_digest(path),
-            }
-        except OSError as error:
-            raise KoiError("cannot read %s: %s" % (path, error.strerror)) from error
         request = self._request("storage.insert", target, args)
-        return self._result(self._send(request, path))
+        if progress is not None and not self.url:
+            request["progress"] = True
+        return self._result(self._send(request, path if push else None, progress))
 
-    def _call_socket(self, request: dict, image: pathlib.Path | None = None) -> dict:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-            connection.settimeout(self.timeout)
-            try:
-                connection.connect(str(self.socket_path))
-            except OSError as error:
-                # Some errors, such as a path too long for a socket, have
-                # no strerror.
-                reason = error.strerror or str(error)
-                raise KoiError("cannot connect to koid at %s: %s"
-                               % (self.socket_path, reason)) from error
+    def storage_delete(self, target: str, image: str | os.PathLike,
+                       push: bool = False) -> dict:
+        """Delete the KVM's stored copy of a disk image.
+
+        Without push, koid reads the file itself to find its stored copy,
+        so it must see it at the same path.  With push, the file's name,
+        size and SHA-256 are sent instead; never its contents.
+        """
+        path = pathlib.Path(image).resolve()
+        if not push:
+            return self.call("storage.delete", target, image=str(path))
+        return self.call("storage.delete", target, upload=_describe(path))
+
+    def _connect(self) -> socket.socket:
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        connection.settimeout(self.timeout)
+        try:
+            connection.connect(str(self.socket_path))
+        except OSError as error:
+            connection.close()
+            # Some errors, such as a path too long for a socket, have
+            # no strerror.
+            reason = error.strerror or str(error)
+            raise KoiError("cannot connect to koid at %s: %s"
+                           % (self.socket_path, reason)) from error
+        return connection
+
+    def _call_socket(self, request: dict, image: pathlib.Path | None = None,
+                     progress: Callable[[int, int], None] | None = None) -> dict:
+        with self._connect() as connection:
             try:
                 connection.sendall(json.dumps(request).encode() + b"\n")
                 with connection.makefile("rb") as replies:
-                    line = replies.readline()
+                    line = _reply_line(replies, progress)
                     if image is not None and line and "send" in json.loads(line):
                         _send_file(connection, image)
-                        line = replies.readline()
+                        line = _reply_line(replies, progress)
             except OSError:
                 # The daemon went away mid-request; treat it like no reply.
                 line = b""
@@ -178,6 +199,30 @@ class Client:
     def targets(self) -> dict:
         return self.call("targets")["targets"]
 
+    def view(self, target: str):
+        """Watch the target's video: yields each frame, a JPEG, until the
+        video ends, which raises the error koid gives.  Closing the
+        generator stops watching.  Only over the socket."""
+        if self.url:
+            raise KoiError("watching the video works only over koid's socket")
+        request = self._request("video.view", target, {})
+        with self._connect() as connection:
+            connection.sendall(json.dumps(request).encode() + b"\n")
+            with connection.makefile("rb") as replies:
+                while True:
+                    line = replies.readline()
+                    if not line:
+                        raise KoiError("koid closed the connection without replying")
+                    message = json.loads(line)
+                    size = message.get("frame") if isinstance(message, dict) else None
+                    if not isinstance(size, int):
+                        self._result(message)
+                        return
+                    frame = replies.read(size)
+                    if len(frame) != size:
+                        raise KoiError("koid closed the connection part way through a frame")
+                    yield frame
+
     def snapshot(self, target: str, format: str = "png") -> Snapshot:
         """A picture of the screen: png, jpeg, or native for whatever the
         KVM sends."""
@@ -193,3 +238,26 @@ def _send_file(connection: socket.socket, path: pathlib.Path) -> None:
             if not chunk:
                 return
             connection.sendall(chunk)
+
+
+def _describe(path: pathlib.Path) -> dict:
+    """A file's name, size and SHA-256, as storage commands take them."""
+    try:
+        return {"name": path.name, "size": path.stat().st_size, "sha256": file_digest(path)}
+    except OSError as error:
+        raise KoiError("cannot read %s: %s" % (path, error.strerror)) from error
+
+
+def _reply_line(replies, progress) -> bytes:
+    """The next line from koid that is not news of an upload's progress,
+    which goes to progress(done, total)."""
+    while True:
+        line = replies.readline()
+        if not line:
+            return line
+        message = json.loads(line)
+        news = message.get("progress") if isinstance(message, dict) else None
+        if not isinstance(news, dict):
+            return line
+        if progress is not None:
+            progress(news.get("done", 0), news.get("total", 0))

@@ -4,9 +4,12 @@
 
 """koictl against a real daemon with a recording backend, and koid itself."""
 
+import hashlib
+import io
 import json
 import os
 import pathlib
+import re
 import signal
 import socket
 import subprocess
@@ -98,11 +101,115 @@ def test_push_file(socket_path, backend, monkeypatch, tmp_path):
                               "stick", False)]
 
 
+def test_storage_delete_sends_an_absolute_path(socket_path, backend, monkeypatch, tmp_path,
+                                               capsys):
+    monkeypatch.chdir(tmp_path)
+    assert koictl(socket_path, "storage", "delete", "disk.img") == 0
+    assert backend.calls == [("storage_delete", tmp_path / "disk.img")]
+    assert json.loads(capsys.readouterr().out) == {"deleted": True}
+
+
+def test_storage_delete_describes_a_pushed_file(socket_path, backend, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "disk.img").write_bytes(b"d" * 6000)
+    assert koictl(socket_path, "storage", "delete", "--push-file", "disk.img") == 0
+    digest = hashlib.sha256(b"d" * 6000).hexdigest()
+    assert backend.calls == [("storage_delete", ("described", "disk.img", 6000, digest))]
+
+
+def test_upload_progress_is_printed_every_five_percent():
+    printed = io.StringIO()
+    progress = cli.UploadProgress(printed)
+    total = 100 * cli.MEGABYTE
+    for megabytes in range(0, 101, 2):
+        progress(megabytes * cli.MEGABYTE, total)
+    progress.finish()
+    lines = printed.getvalue().splitlines()
+    assert lines[0] == "progress   0 % (0 MB)"
+    assert lines[1] == "progress   6 % (6 MB)"
+    assert lines[-2] == "progress 100 % (100 MB)"
+    assert len(lines) == 22
+    assert re.match(r"^100 MB uploaded in [0-9.]+ s \([0-9.]+ MB/s\)$", lines[-1])
+
+
+def test_upload_progress_of_an_upload_that_carries_on():
+    printed = io.StringIO()
+    progress = cli.UploadProgress(printed)
+    total = 100 * cli.MEGABYTE
+    progress(32 * cli.MEGABYTE, total)
+    progress(100 * cli.MEGABYTE, total)
+    progress.finish()
+    lines = printed.getvalue().splitlines()
+    assert lines[:2] == ["progress  32 % (32 MB)", "progress 100 % (100 MB)"]
+    assert lines[2].startswith("68 MB uploaded in ")
+
+
+def test_koictl_prints_upload_progress(socket_path, backend, monkeypatch, capsys):
+    def insert(image, mode, writable):
+        image.progress(0, 2 * cli.MEGABYTE)
+        image.progress(2 * cli.MEGABYTE, 2 * cli.MEGABYTE)
+        return {"inserted": True}
+
+    monkeypatch.setattr(backend, "storage_insert", insert)
+    assert koictl(socket_path, "storage", "insert", "/images/disk.img") == 0
+    err = capsys.readouterr().err.splitlines()
+    assert err[:2] == ["progress   0 % (0 MB)", "progress 100 % (2 MB)"]
+    assert err[2].startswith("2 MB uploaded in ")
+
+
+def test_nothing_printed_without_an_upload():
+    printed = io.StringIO()
+    cli.UploadProgress(printed).finish()
+    assert printed.getvalue() == ""
+
+
 def test_push_file_that_is_missing(socket_path, backend, tmp_path, capsys):
     assert koictl(socket_path, "storage", "insert", "--push-file",
                   str(tmp_path / "missing.img")) == cli.EXIT_FAILED
     assert "cannot read" in capsys.readouterr().err
     assert backend.calls == []
+
+
+class TwoFrames:
+    """A video of two frames that then ends."""
+
+    viewers = 1
+    running = False
+    frame_timeout = 10.0
+
+    def frames(self, timeout=None):
+        yield b"one"
+        yield b"two"
+
+    def release(self):
+        pass
+
+
+@pytest.fixture
+def viewable(backend):
+    backend.view_open = TwoFrames
+
+
+def test_video_view_saves_the_frames(socket_path, viewable, tmp_path, capsys):
+    output = tmp_path / "video.mjpeg"
+    # The video ending is a failure: whoever watched wanted more.
+    assert koictl(socket_path, "video", "view", str(output)) == cli.EXIT_FAILED
+    assert output.read_bytes() == b"onetwo"
+    err = capsys.readouterr().err
+    assert "saved 2 frames to %s" % output in err
+    assert "the video of board ended" in err
+
+
+def test_video_view_to_standard_output(socket_path, viewable, capsysbinary):
+    assert koictl(socket_path, "video", "view", "-") == cli.EXIT_FAILED
+    assert capsysbinary.readouterr().out == b"onetwo"
+
+
+def test_video_view_leaves_no_file_if_it_cannot_watch(socket_path, tmp_path):
+    output = tmp_path / "video.mjpeg"
+    assert koictl(socket_path, "video", "view", str(output),
+                  target="keys-only") == cli.EXIT_UNSUPPORTED
+    assert not output.exists()
 
 
 def test_results_are_printed_as_json(socket_path, capsys):
