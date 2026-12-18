@@ -88,6 +88,11 @@ class RecordingBackend(Backend):
     def media_press(self, names):
         self._record("media_press", names)
 
+    def keyboard_state(self):
+        self._record("keyboard_state")
+        return {"usb_connected": True, "num_lock": False, "caps_lock": True,
+                "scroll_lock": False}
+
     def kvm_reset(self):
         self._record("kvm_reset")
 

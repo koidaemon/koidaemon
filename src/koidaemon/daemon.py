@@ -67,6 +67,10 @@ DEFAULT_HOLD_TIMEOUT = 7200.0
 # wait for a holder nor switch ports.
 UNSELECTED = ("status",)
 
+# Commands that clients ask every few seconds, logged at debug whoever
+# sends them so that they do not flood the log.
+POLLED_COMMANDS = frozenset({"keyboard.state"})
+
 
 def _ask_for_another_request(size: int):
     raise SendImage(size)
@@ -247,7 +251,8 @@ class Daemon:
             raise Unsupported("%s (%s) has no %s mouse button"
                               % (target, backend.name, args["button"]))
 
-        LOG.info("%s: %s", target, name)
+        LOG.log(logging.DEBUG if name in POLLED_COMMANDS else logging.INFO,
+                "%s: %s", target, name)
         device = self._devices[backend.resource]
         if name == "release" and not backend.holding:
             # Nothing to let go of: no need to wait for the device.
@@ -302,6 +307,8 @@ class Daemon:
             backend.key_up(args["usage"])
         elif name == "keyboard.media":
             backend.media_press(args["keys"])
+        elif name == "keyboard.state":
+            return backend.keyboard_state()
         elif name == "mouse.move":
             backend.mouse_move(args["x"], args["y"])
         elif name == "mouse.click":

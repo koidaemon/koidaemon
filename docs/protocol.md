@@ -119,6 +119,9 @@ connecting. Backends may add fields of their own (raritan-legacy adds
 `port_name`; pikvm adds `hid`, and on a switch `port`, and `active` for
 whether the switch is on it, giving no video when not).
 
+`status` can ask the KVM a lot, so do not poll it; to ask every few
+seconds whether the target has its keyboard, use `keyboard.state`.
+
 For a target that shares its KVM, `kvm` says who holds it, for how many
 seconds, and how many commands are waiting:
 
@@ -204,6 +207,25 @@ matched case-insensitively:
 
 A KVM that cannot send one of the keys asked for refuses the request as
 `unsupported`.
+
+### keyboard.state
+
+Needs `keyboard.state`, which only the nanokvm-usb backend has so far.
+No arguments. Returns whether the target has found the KVM's USB
+keyboard and mouse, and the target's lock lights:
+
+```json
+{"usb_connected": true, "num_lock": true, "caps_lock": false, "scroll_lock": false}
+```
+
+`usb_connected` is false while the target is off, the KVM's USB cable
+to it is unplugged, or it has not found the keyboard and mouse; keys
+and clicks are then accepted but go nowhere.
+
+This is the command to poll, such as every few seconds for a page that
+shows the lock lights or says when the target has no keyboard. It asks
+the KVM as little as it can (one GET_INFO on a NanoKVM-USB), and koid
+logs it only at debug.
 
 ### mouse.move
 

@@ -31,8 +31,11 @@ MOUSE = "mouse"
 STORAGE_STICK = "storage.stick"
 STORAGE_CDROM = "storage.cdrom"
 KVM_RESET = "kvm.reset"
-ALL_CAPABILITIES = (SNAPSHOT, KEYBOARD, KEYBOARD_MEDIA, MOUSE, STORAGE_STICK, STORAGE_CDROM,
-                    KVM_RESET)
+# Whether the target has found the KVM's keyboard and mouse, and its lock
+# lights, asked cheaply enough to poll.
+KEYBOARD_STATE = "keyboard.state"
+ALL_CAPABILITIES = (SNAPSHOT, KEYBOARD, KEYBOARD_MEDIA, KEYBOARD_STATE, MOUSE, STORAGE_STICK,
+                    STORAGE_CDROM, KVM_RESET)
 
 # Not a capability of its own: commands that work with either kind of drive.
 ANY_STORAGE = "storage"
@@ -97,6 +100,9 @@ COMMANDS = {command.name: command for command in (
         Argument("keys", list, 'KeyboardEvent.code names such as "AudioVolumeUp" or "Power"',
                  required=True),
     )),
+    Command("keyboard.state", "whether the target has found the keyboard and mouse, and its "
+                              "lock lights; cheap enough to poll, unlike status",
+            KEYBOARD_STATE),
 
     Command("mouse.move", "move the pointer", MOUSE, (
         Argument("x", int, "pixels from the left edge", required=True),

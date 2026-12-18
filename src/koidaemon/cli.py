@@ -179,6 +179,9 @@ def _koictl_parser() -> argparse.ArgumentParser:
     media = keyboard_actions.add_parser("media", help="press media or system keys in turn")
     media.add_argument("keys", nargs="+", metavar="KEY",
                        help="any case of: %s" % ", ".join(MEDIA_KEYS))
+    keyboard_actions.add_parser(
+        "state", help="whether the target has found the keyboard and mouse, and its lock "
+                      "lights")
 
     mouse = commands.add_parser("mouse", help="move, click and scroll (screen pixels)")
     mouse_actions = mouse.add_subparsers(dest="action", required=True)

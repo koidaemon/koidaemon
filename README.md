@@ -118,6 +118,7 @@ koictl status
 koictl keyboard type --enter root
 koictl keyboard press f2
 koictl keyboard press ctrl+alt+delete
+koictl keyboard state
 koictl mouse click --at 640 400 --count 2
 koictl mouse scroll -3
 koictl snapshot screen.png
@@ -155,6 +156,7 @@ the details.
 | `keyboard.press` | press and release keys or combinations, in order |
 | `keyboard.down`, `keyboard.up` | hold and release a key |
 | `keyboard.media` | press media and system keys, such as volume or power |
+| `keyboard.state` | whether the target has found the keyboard and mouse, and its lock lights; cheap enough to poll, unlike `status` (nanokvm-usb) |
 | `mouse.move` | move the pointer |
 | `mouse.click` | click a button, optionally after moving |
 | `mouse.down`, `mouse.up` | hold and release a button |
@@ -187,6 +189,7 @@ koi = Client()
 koi.call("keyboard.type", "pikvm-a", text="root\n")
 koi.call("keyboard.press", "pikvm-a", keys=["ctrl+alt+delete"])
 snapshot = koi.snapshot("pikvm-a")
+state = koi.keyboard_state("pikvm-a")   # cheap enough to poll, unlike status
 ```
 
 ## HTTP API
