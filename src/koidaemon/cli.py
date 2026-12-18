@@ -33,6 +33,9 @@ LOG = logging.getLogger("koidaemon")
 # Snapshot formats picked from the output file's name.
 EXTENSION_FORMATS = {".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg"}
 
+# koictl commands that take no target.
+UNTARGETED = ("targets", "info")
+
 EXIT_FAILED = 1
 EXIT_UNSUPPORTED = 3
 
@@ -80,6 +83,7 @@ def koid_main(argv: list[str] | None = None) -> int:
             print("%s: %s" % (name, backend.name))
         return 0
 
+    LOG.info("koid %s starting", __version__)
     daemon = Daemon(settings.targets, settings.queue_timeout, settings.hold_timeout)
     try:
         daemon.listen(args.socket or settings.socket, settings.socket_mode,
@@ -157,6 +161,7 @@ def _koictl_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
 
     commands.add_parser("targets", help="list the targets koid knows")
+    commands.add_parser("info", help="information about koid")
     commands.add_parser("status", help="whether the target is reachable, and what it can do")
     commands.add_parser("release", help="let go of held keys and buttons and eject storage, "
                                         "so that other targets on the KVM can use it")
@@ -215,7 +220,7 @@ def _koictl_parser() -> argparse.ArgumentParser:
 
 def _request(args: argparse.Namespace) -> tuple[str, dict]:
     """The daemon command and arguments for parsed koictl arguments."""
-    if args.command in ("targets", "status", "release", "snapshot"):
+    if args.command in UNTARGETED + ("status", "release", "snapshot"):
         return args.command, {}
     name = "%s.%s" % (args.command, args.action)
 
@@ -285,12 +290,12 @@ def _client(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Client
 def koictl_main(argv: list[str] | None = None) -> int:
     parser = _koictl_parser()
     args = parser.parse_args(argv)
-    if args.command != "targets" and not args.target:
+    if args.command not in UNTARGETED and not args.target:
         parser.error("give a target with -t or $KOI_TARGET")
 
     client = _client(parser, args)
     name, request = _request(args)
-    target = None if name == "targets" else args.target
+    target = None if name in UNTARGETED else args.target
     try:
         if name == "snapshot":
             _save_snapshot(client, target, args.output, args.format)

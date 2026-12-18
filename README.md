@@ -114,6 +114,7 @@ so `socket_mode` and `socket_group` decide who that is.
 export KOI_TARGET=pikvm-a
 
 koictl targets
+koictl info
 koictl status
 koictl keyboard type --enter root
 koictl keyboard press f2
@@ -129,7 +130,8 @@ koictl storage eject
 
 `-t NAME` picks the target instead of `KOI_TARGET`; `--socket` (or
 `KOID_SOCKET`) points at a socket other than the default. Results such as
-`status` are printed as JSON.
+`status` are printed as JSON. `koictl info` gives koid's version, and
+`koictl --version` koictl's own.
 
 Exit status: 0 on success, 1 if the command failed, 2 for bad usage, 3 if
 the target's KVM cannot do what was asked.

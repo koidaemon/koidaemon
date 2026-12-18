@@ -20,6 +20,7 @@ Requests and replies are the same JSON objects as on the socket:
 
     POST /v1/command    a request; the reply is the socket's reply
     GET  /v1/targets    the same as the targets command
+    GET  /v1/info       the same as the info command
     POST /v1/upload     storage.insert with the image's contents as the
                         body, and the request in a Koid-Request header
 
@@ -55,6 +56,12 @@ STATUS_FOR_ERROR = {
     "unsupported": 422,
     "busy": 503,
     "failed": 500,
+}
+
+# The commands that need no target, and the paths that GET them.
+GET_COMMANDS = {
+    "/v1/targets": "targets",
+    "/v1/info": "info",
 }
 
 
@@ -154,10 +161,11 @@ def _handler_class(daemon: Daemon, token: str) -> type:
         def do_GET(self) -> None:
             if not self._authorised():
                 return
-            if self.path != "/v1/targets":
+            name = GET_COMMANDS.get(self.path)
+            if name is None:
                 self._error(404, "invalid", "no such path")
                 return
-            self._run({"command": "targets"})
+            self._run({"command": name})
 
         def do_POST(self) -> None:
             if not self._authorised():

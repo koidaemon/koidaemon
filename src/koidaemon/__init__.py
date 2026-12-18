@@ -9,4 +9,11 @@ client in koidaemon.client ask it to type, click, take snapshots and present
 USB storage, with the same commands whatever the KVM.
 """
 
-__version__ = "0.2.0"
+try:
+    # Written by setuptools-scm when koidaemon is built or installed.
+    from koidaemon._version import __version__
+except ImportError:
+    # Run from a source tree that was never installed.
+    __version__ = "0+unknown"
+
+__all__ = ["__version__"]

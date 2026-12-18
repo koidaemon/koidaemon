@@ -17,7 +17,7 @@ import time
 
 import pytest
 
-from koidaemon import cli, commands, config, keys
+from koidaemon import __version__, cli, commands, config, keys
 from koidaemon.client import Client
 from koidaemon.daemon import Daemon
 from koidaemon.errors import BackendError
@@ -112,6 +112,9 @@ def test_results_are_printed_as_json(socket_path, capsys):
     assert koictl(socket_path, "targets", target=None) == 0
     targets = json.loads(capsys.readouterr().out)["targets"]
     assert sorted(targets) == ["board", "keys-only"]
+
+    assert koictl(socket_path, "info", target=None) == 0
+    assert json.loads(capsys.readouterr().out) == {"version": __version__}
 
     assert koictl(socket_path, "storage", "status") == 0
     assert json.loads(capsys.readouterr().out)["inserted"] is False
@@ -338,3 +341,13 @@ def test_http_api_with_tls(tmp_path):
     finally:
         http_api.stop()
     assert backend.calls == [("type_text", "tls")]
+
+
+@pytest.mark.parametrize("command", [cli.koid_main, cli.koictl_main])
+def test_version(command, monkeypatch, capsys):
+    # --version gives what setuptools-scm wrote into koidaemon/_version.py.
+    monkeypatch.setattr(cli, "__version__", "1.2+ci.g123")
+    with pytest.raises(SystemExit) as exit:
+        command(["--version"])
+    assert exit.value.code == 0
+    assert capsys.readouterr().out == "1.2+ci.g123\n"
