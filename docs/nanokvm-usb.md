@@ -80,6 +80,19 @@ and the user koid runs as must be able to open both devices: usually by
 being in the `video` group for the capture device and the group that owns
 the serial port (`dialout` on most systems).
 
+[`udev/70-koidaemon.rules`](../udev/70-koidaemon.rules) lets whoever is
+logged in at the machine open the serial port without joining `dialout`,
+which helps when running koid as yourself. It matches every WCH CH343
+serial chip, not just the NanoKVM-USB's. To install it:
+
+```sh
+install -m 644 udev/70-koidaemon.rules /etc/udev/rules.d/
+udevadm control --reload
+udevadm trigger --subsystem-match=tty
+```
+
+or unplug the NanoKVM-USB and plug it in again.
+
 ## How commands map to the device
 
 The serial port takes the CH9329 chip's framed commands at 57600 baud,

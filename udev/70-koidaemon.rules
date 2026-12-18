@@ -1,0 +1,11 @@
+# Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+#
+# SPDX-License-Identifier: MIT
+
+# Grant local users access to the USB KVMs that koid drives.
+#
+# The NanoKVM-USB drives its keyboard and mouse through a WCH CH343 USB
+# serial chip. The CH343 is not particular to the NanoKVM-USB, so this
+# also matches other serial adapters built on it. Its video capture
+# device needs no rule: systemd already grants local users video devices.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d3", TAG+="uaccess"
