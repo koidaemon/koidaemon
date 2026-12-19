@@ -11,7 +11,7 @@ import time
 import pytest
 
 from koidaemon import websocket
-from koidaemon.websocket import WebSocket, WebSocketError
+from koidaemon.websocket import WebSocket, WebSocketError, WebSocketTimeout
 
 from fake_kvmd import FakeKVMD
 
@@ -270,8 +270,11 @@ def test_binary_messages_both_ways():
 
 def test_receive_times_out():
     with WebSocket(serve([]), keep_messages=True) as connection:
-        with pytest.raises(WebSocketError, match="sent nothing"):
+        with pytest.raises(WebSocketTimeout, match="sent nothing"):
             connection.receive(timeout=0.1)
+        # The connection is still open.
+        connection.send_text("hi")
+        assert connection.receive(timeout=5) == "echo hi"
 
 
 def test_messages_are_dropped_unless_kept():
@@ -297,8 +300,9 @@ def test_receive_after_the_end():
     connection = WebSocket(serve([]), keep_messages=True)
     connection.open()
     connection.close()
-    with pytest.raises(WebSocketError, match="closed"):
+    with pytest.raises(WebSocketError, match="closed") as raised:
         connection.receive(timeout=1)
+    assert not isinstance(raised.value, WebSocketTimeout)
 
 
 def test_sending_after_the_end():

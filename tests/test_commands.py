@@ -18,9 +18,28 @@ def test_defaults_are_filled_in():
     assert commands.validate("snapshot", None) == {"format": "png"}
 
 
+def test_video_view_takes_a_frame_rate():
+    assert commands.validate("video.view", None) == {"fps": None}
+    assert commands.validate("video.view", {"fps": 15}) == {"fps": 15}
+    with pytest.raises(InvalidRequest, match="fps must be at least 1"):
+        commands.validate("video.view", {"fps": 0})
+
+
 def test_commands_without_arguments():
     for name in ("status", "storage.eject", "storage.status"):
         assert commands.validate(name, None) == {}
+
+
+def test_storage_delete_names_an_image_like_insert():
+    assert commands.validate("storage.delete", {"image": "/a.img"}) == {
+        "image": "/a.img", "upload": None}
+    assert commands.validate("storage.delete", {"upload": UPLOAD})["upload"] == UPLOAD
+    for args, message in (({}, "needs either image or upload"),
+                          ({"image": "a.img"}, "absolute path"),
+                          ({"upload": {**UPLOAD, "sha256": "ab"}}, "64 lowercase hex digits"),
+                          ({"image": "/a.img", "mode": "cdrom"}, "does not take mode")):
+        with pytest.raises(InvalidRequest, match=message):
+            commands.validate("storage.delete", args)
 
 
 def test_unknown_command():

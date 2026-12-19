@@ -19,6 +19,7 @@ import signal
 import ssl
 import sys
 import threading
+import time
 
 from koidaemon import __version__, config
 from koidaemon.client import Client
@@ -27,6 +28,7 @@ from koidaemon.daemon import Daemon
 from koidaemon.errors import ConfigError, KoiError, Unsupported
 from koidaemon.httpapi import HTTPApi
 from koidaemon.keys import MEDIA_KEYS
+from koidaemon.uploads import MEGABYTE
 
 LOG = logging.getLogger("koidaemon")
 
@@ -139,7 +141,8 @@ def _koictl_parser() -> argparse.ArgumentParser:
                "  koictl -t board-a mouse click --at 640 400\n"
                "  koictl -t board-a snapshot screen.jpg\n"
                "  koictl -t board-a storage insert --cdrom installer.iso\n"
-               "  koictl -t board-a storage insert --push-file disk.img",
+               "  koictl -t board-a storage insert --push-file disk.img\n"
+               "  koictl -t board-a storage delete disk.img",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-t", "--target", default=os.environ.get("KOI_TARGET"),
                         help="the target (default: $KOI_TARGET)")
@@ -206,10 +209,24 @@ def _koictl_parser() -> argparse.ArgumentParser:
                              "this machine's files (by default koid opens the file itself)")
     storage_actions.add_parser("eject", help="disconnect the drive")
     storage_actions.add_parser("status", help="what the drive is presenting")
+    delete = storage_actions.add_parser(
+        "delete", help="delete the KVM's stored copy of a disk image")
+    delete.add_argument("image", type=pathlib.Path)
+    delete.add_argument("--push-file", action="store_true",
+                        help="send the file's name, size and SHA-256, for when koid cannot "
+                             "read this machine's files (its contents are never sent)")
 
     kvm = commands.add_parser("kvm", help="the KVM device itself")
     kvm_actions = kvm.add_subparsers(dest="action", required=True)
     kvm_actions.add_parser("reset", help="reset the KVM device, not the target")
+
+    video = commands.add_parser("video", help="watch the target's video")
+    video_actions = video.add_subparsers(dest="action", required=True)
+    view = video_actions.add_parser(
+        "view", help="save the video as JPEG frames back to back (MJPEG) until "
+                     "interrupted; over the socket only")
+    view.add_argument("output", help='file to write, or "-" for standard output')
+    view.add_argument("--fps", type=int, help="at most this many frames a second")
     return parser
 
 
@@ -248,7 +265,46 @@ def _request(args: argparse.Namespace) -> tuple[str, dict]:
             "writable": args.writable,
             "push": args.push_file,
         }
+    if name == "storage.delete":
+        return name, {"image": args.image, "push": args.push_file}
     return name, {}
+
+
+class UploadProgress:
+    """Prints how an upload to the KVM is going on standard error, every
+    5 percent, as LAVA prints a download's."""
+
+    STEP = 5
+
+    def __init__(self, stream=None) -> None:
+        self._stream = stream
+        self._step: int | None = None
+        self._first = self._done = 0
+        self._started: float | None = None
+
+    def _print(self, text: str) -> None:
+        print(text, file=self._stream or sys.stderr, flush=True)
+
+    def __call__(self, done: int, total: int) -> None:
+        if self._started is None:
+            self._started = time.monotonic()
+            self._first = done
+        self._done = done
+        percent = done * 100 // total if total else 100
+        step = percent - percent % self.STEP
+        if self._step is not None and step <= self._step:
+            return
+        self._step = step
+        self._print("progress %3d %% (%d MB)" % (percent, done // MEGABYTE))
+
+    def finish(self) -> None:
+        """Say how much was sent and how fast, if anything was."""
+        if self._started is None:
+            return
+        sent = self._done - self._first
+        elapsed = time.monotonic() - self._started
+        rate = sent / elapsed / MEGABYTE if elapsed > 0 else 0.0
+        self._print("%d MB uploaded in %.2f s (%.2f MB/s)" % (sent // MEGABYTE, elapsed, rate))
 
 
 def _snapshot_format(output: str, chosen: str | None) -> str:
@@ -268,6 +324,35 @@ def _save_snapshot(client: Client, target: str, output: str, chosen: str | None)
         image.write(snapshot.data)
     print("saved %s %sx%s to %s" % (snapshot.format, snapshot.width, snapshot.height, output),
           file=sys.stderr)
+
+
+def _save_video(client: Client, target: str, output: str, fps: int | None = None) -> None:
+    """Write the video's frames until Ctrl-C, or until whoever reads
+    standard output, such as ffplay, goes away.  The file is opened at the
+    first frame, so a target that cannot be watched leaves none behind."""
+    frames = client.view(target, fps)
+    stream = None
+    saved = 0
+    try:
+        for frame in frames:
+            if stream is None:
+                stream = sys.stdout.buffer if output == "-" else open(output, "wb")
+            stream.write(frame)
+            stream.flush()
+            saved += 1
+    except KeyboardInterrupt:
+        pass
+    except BrokenPipeError:
+        if output != "-":
+            raise
+        # Keep Python from complaining at exit that it cannot flush
+        # standard output to the reader that went away.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    finally:
+        frames.close()
+        if stream is not None and output != "-":
+            stream.close()
+            print("saved %d frames to %s" % (saved, output), file=sys.stderr)
 
 
 def _client(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Client:
@@ -295,8 +380,15 @@ def koictl_main(argv: list[str] | None = None) -> int:
         if name == "snapshot":
             _save_snapshot(client, target, args.output, args.format)
             return 0
+        if name == "video.view":
+            _save_video(client, target, args.output, args.fps)
+            return 0
         if name == "storage.insert":
-            result = client.storage_insert(target, **request)
+            progress = UploadProgress()
+            result = client.storage_insert(target, progress=progress, **request)
+            progress.finish()
+        elif name == "storage.delete":
+            result = client.storage_delete(target, **request)
         else:
             result = client.call(name, target, **request)
     except Unsupported as error:

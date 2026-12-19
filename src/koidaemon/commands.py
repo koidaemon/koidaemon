@@ -31,8 +31,10 @@ MOUSE = "mouse"
 STORAGE_STICK = "storage.stick"
 STORAGE_CDROM = "storage.cdrom"
 KVM_RESET = "kvm.reset"
+# Watching the video: JPEG frames on the socket, with video.view.
+VIDEO_VIEW = "video.view"
 ALL_CAPABILITIES = (SNAPSHOT, KEYBOARD, KEYBOARD_MEDIA, MOUSE, STORAGE_STICK, STORAGE_CDROM,
-                    KVM_RESET)
+                    KVM_RESET, VIDEO_VIEW)
 
 # Not a capability of its own: commands that work with either kind of drive.
 ANY_STORAGE = "storage"
@@ -126,8 +128,18 @@ COMMANDS = {command.name: command for command in (
     )),
     Command("storage.eject", "disconnect the emulated USB drive", ANY_STORAGE),
     Command("storage.status", "what the emulated USB drive is presenting", ANY_STORAGE),
+    Command("storage.delete", "delete the KVM's stored copy of a disk image", ANY_STORAGE, (
+        Argument("image", str, "absolute path of the image, readable by koid"),
+        Argument("upload", dict, "the image's name, size and sha256, for a client that "
+                                 "cannot give a path koid can read"),
+    )),
 
     Command("kvm.reset", "reset the KVM device itself, not the target", KVM_RESET),
+
+    Command("video.view", "watch the target's video: JPEG frames on this connection until "
+                          "it closes (socket only)", VIDEO_VIEW, (
+        Argument("fps", int, "at most this many frames a second; by default every frame"),
+    )),
 )}
 
 
@@ -205,16 +217,20 @@ def _check_meaning(name: str, args: dict) -> None:
         if not 1 <= args["count"] <= MAX_CLICKS:
             raise InvalidRequest("count must be 1 to %d" % MAX_CLICKS)
 
+    if name == "video.view" and args["fps"] is not None and args["fps"] < 1:
+        raise InvalidRequest("fps must be at least 1")
+
     if name == "mouse.scroll" and abs(args["notches"]) > MAX_SCROLL:
         raise InvalidRequest("notches must be within ±%d" % MAX_SCROLL)
 
-    if name == "storage.insert":
+    if name in ("storage.insert", "storage.delete"):
         if (args["image"] is None) == (args["upload"] is None):
-            raise InvalidRequest("storage.insert needs either image or upload")
+            raise InvalidRequest("%s needs either image or upload" % name)
         if args["image"] is not None and not os.path.isabs(args["image"]):
             raise InvalidRequest("image must be an absolute path (koid resolves it, not koictl)")
         if args["upload"] is not None:
             _check_upload(args["upload"])
+    if name == "storage.insert":
         if args["mode"] == "cdrom" and args["writable"]:
             raise InvalidRequest("a CD drive cannot be writable")
 

@@ -2,8 +2,10 @@
 #
 # SPDX-License-Identifier: MIT
 
+import errno
 import os
 import sys
+from fractions import Fraction
 
 import pytest
 
@@ -33,6 +35,20 @@ def report(modifiers: int = 0, *usages: int) -> bytes:
 def mouse(buttons: int, x: int, y: int, wheel: int = 0) -> bytes:
     return (bytes([0x02, buttons]) + x.to_bytes(2, "little") + y.to_bytes(2, "little")
             + bytes([wheel & 0xFF]))
+
+
+@pytest.fixture
+def rates(monkeypatch):
+    """The frame rates of an MS2109 at 1920x1080 (and any other size, here).
+    Lists each time they are read."""
+    reads = []
+
+    def frame_rates(device, width, height):
+        reads.append((device, width, height))
+        return [Fraction(rate) for rate in (50, 30, 25, 20, 10)]
+
+    monkeypatch.setattr(nanokvm_usb, "frame_rates", frame_rates)
+    return reads
 
 
 @pytest.fixture
@@ -142,7 +158,7 @@ def test_status(chip, backend):
         "caps_lock": False,
         "scroll_lock": False,
         "video": None,
-        "capture": {"width": 1920, "height": 1080},
+        "capture": {"width": 1920, "height": 1080, "fps": []},
         "chip": {
             "mode": 2,
             "serial_mode": 0x80,
@@ -159,6 +175,14 @@ def test_status(chip, backend):
         nanokvm_usb.CMD_GET_USB_STRING, nanokvm_usb.CMD_GET_USB_STRING,
         nanokvm_usb.CMD_GET_USB_STRING,
     ]
+
+
+def test_status_gives_the_frame_rates(chip, backend, rates):
+    assert backend.status()["capture"] == {"width": 1920, "height": 1080,
+                                           "fps": [50, 30, 25, 20, 10]}
+    backend.status()
+    # Read once.
+    assert rates == [(str(backend.video), 1920, 1080)]
 
 
 def test_status_reads_the_chip_config_once(chip, backend):
@@ -561,3 +585,177 @@ def test_snapshot_without_permission(tmp_path, gst):
     backend = make_backend(tmp_path, "/dev/null", gst_launch=str(gst))
     with pytest.raises(BackendError, match="permission denied"):
         backend.snapshot()
+
+
+# ----------------------------------------------------------------------
+# Watching the video
+# ----------------------------------------------------------------------
+
+# A GStreamer that writes JPEG frames as multipart output until stopped.
+FAKE_GST_VIEW = """
+import sys, time
+open(%r + "/args", "w").write(" ".join(sys.argv[1:]))
+frame = open(%r, "rb").read()
+while True:
+    sys.stdout.buffer.write(b"\\r\\n--koid\\r\\nContent-Type: image/jpeg\\r\\n"
+                            b"Content-Length: %%d\\r\\n\\r\\n%%s" %% (len(frame), frame))
+    sys.stdout.buffer.flush()
+    time.sleep(0.01)
+"""
+
+
+@pytest.fixture
+def viewing_backend(tmp_path):
+    (tmp_path / "frame.jpg").write_bytes(make_jpeg(1280, 720))
+    path = tmp_path / "gst-view"
+    path.write_text("#!%s\n%s" % (sys.executable,
+                                   FAKE_GST_VIEW % (str(tmp_path), str(tmp_path / "frame.jpg"))))
+    path.chmod(0o755)
+    (tmp_path / "video0").write_bytes(b"")
+    backend = make_backend(tmp_path, "/dev/null", gst_launch=str(path), width=1280, height=720,
+                           timeout=5)
+    yield backend
+    backend.close()
+
+
+def test_viewing_is_a_capability(tmp_path):
+    assert "video.view" in make_backend(tmp_path, "/dev/null").capabilities
+
+
+def test_viewers_share_one_gstreamer(tmp_path, viewing_backend):
+    first = viewing_backend.view_open()
+    second = viewing_backend.view_open()
+    assert first is second
+    assert next(first.frames()) == make_jpeg(1280, 720)
+    assert (tmp_path / "args").read_text() == (
+        "-q v4l2src device=%s io-mode=mmap ! image/jpeg,width=1280,height=720 "
+        "! multipartmux boundary=koid ! fdsink fd=1" % (tmp_path / "video0"))
+    first.release()
+    assert first.running
+    second.release()
+    assert not first.running
+    # The next viewer starts it again.
+    third = viewing_backend.view_open()
+    assert third is not first
+    third.release()
+
+
+def test_snapshot_comes_from_the_frames_while_viewing(viewing_backend):
+    source = viewing_backend.view_open()
+    snapshot = viewing_backend.snapshot()
+    assert (snapshot.format, snapshot.width, snapshot.height) == ("jpeg", 1280, 720)
+    assert snapshot.data == make_jpeg(1280, 720)
+    source.release()
+
+
+def test_closing_the_backend_stops_the_viewers_video(viewing_backend):
+    source = viewing_backend.view_open()
+    viewing_backend.close()
+    assert not source.running
+
+
+def test_view_open_without_gstreamer(tmp_path):
+    (tmp_path / "video0").write_bytes(b"")
+    backend = make_backend(tmp_path, "/dev/null", gst_launch=str(tmp_path / "missing"))
+    with pytest.raises(BackendError, match="cannot run"):
+        backend.view_open()
+
+
+
+# ----------------------------------------------------------------------
+# Frame rates
+# ----------------------------------------------------------------------
+
+def test_frame_rates_from_the_device(tmp_path, monkeypatch):
+    # Intervals as the device gives them, slowest rate first: 1/10 s, 1001/30000 s
+    # (29.97 frames a second), 1/50 s, and 1/10 s again.
+    intervals = [(1, 10), (1001, 30000), (1, 50), (1, 10)]
+    asked = []
+
+    def ioctl(fd, request, data):
+        assert request == nanokvm_usb.VIDIOC_ENUM_FRAMEINTERVALS
+        fields = list(nanokvm_usb.FRAME_INTERVAL.unpack(data))
+        asked.append(tuple(fields[:4]))
+        if fields[0] >= len(intervals):
+            raise OSError(errno.EINVAL, "Invalid argument")
+        fields[4] = nanokvm_usb.V4L2_FRMIVAL_TYPE_DISCRETE
+        fields[5:7] = intervals[fields[0]]
+        return nanokvm_usb.FRAME_INTERVAL.pack(*fields)
+
+    monkeypatch.setattr(nanokvm_usb.fcntl, "ioctl", ioctl)
+    (tmp_path / "video0").write_bytes(b"")
+    rates = nanokvm_usb.frame_rates(str(tmp_path / "video0"), 1280, 720)
+    assert rates == [50, Fraction(30000, 1001), 10]
+    assert [nanokvm_usb.fps_number(rate) for rate in rates] == [50, 29.97, 10]
+    assert asked[0] == (0, int.from_bytes(b"MJPG", "little"), 1280, 720)
+    assert len(asked) == 5
+
+
+def test_a_file_that_is_no_capture_device_has_no_frame_rates(tmp_path):
+    (tmp_path / "video0").write_bytes(b"")
+    assert nanokvm_usb.frame_rates(str(tmp_path / "video0"), 1920, 1080) == []
+
+
+def test_frame_rates_are_read_again_while_the_device_is_missing(tmp_path, chip):
+    backend = make_backend(tmp_path, chip.path, timeout=1)
+    assert backend.status()["capture"]["fps"] == []
+    assert backend._rates is None
+    backend.close()
+
+
+def capture_rate(tmp_path):
+    """The framerate the viewers' GStreamer was started with, if any."""
+    for word in (tmp_path / "args").read_text().split():
+        if word.startswith("image/jpeg"):
+            return dict(part.split("=") for part in word.split(",")[1:]).get("framerate")
+    raise AssertionError("no caps")
+
+
+@pytest.mark.parametrize("fps, framerate", [
+    (15, "20/1"), (20, "20/1"), (1, "10/1"), (100, "50/1"), (None, "50/1"),
+])
+def test_capturing_at_the_slowest_rate_that_is_enough(tmp_path, viewing_backend, rates,
+                                                     fps, framerate):
+    source = viewing_backend.view_open(fps)
+    assert capture_rate(tmp_path) == framerate
+    source.release()
+
+
+def test_without_frame_rates_the_device_chooses(tmp_path, viewing_backend):
+    first = viewing_backend.view_open(15)
+    assert capture_rate(tmp_path) is None
+    second = viewing_backend.view_open()
+    assert second is first
+    first.release()
+    second.release()
+
+
+def test_a_slower_viewer_joins_the_capture(tmp_path, viewing_backend, rates):
+    first = viewing_backend.view_open(20)
+    process = first._process
+    second = viewing_backend.view_open(5)
+    assert second is first and first._process is process
+    assert capture_rate(tmp_path) == "20/1"
+    first.release()
+    second.release()
+
+
+def test_a_faster_viewer_captures_faster_for_everyone(tmp_path, viewing_backend, rates):
+    first = viewing_backend.view_open(10)
+    frames = first.frames()
+    assert next(frames) == make_jpeg(1280, 720)
+    process = first._process
+    second = viewing_backend.view_open(30)
+    assert second is first
+    assert capture_rate(tmp_path) == "30/1"
+    assert process.poll() is not None
+    # The first viewer carries on, from the new GStreamer.
+    assert first.running
+    assert next(frames) == make_jpeg(1280, 720)
+    # The rate stays up after the faster viewer leaves.
+    second.release()
+    third = viewing_backend.view_open(10)
+    assert capture_rate(tmp_path) == "30/1"
+    third.release()
+    first.release()
+    assert not first.running

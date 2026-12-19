@@ -20,6 +20,7 @@ or a serial line, are meant to be supported too.
 |---|---|---|---|---|---|---|
 | [`dummy`](docs/dummy.md) | none: a pretend KVM for trying koid | yes | yes | PNG | yes | yes |
 | [`jetkvm`](docs/jetkvm.md) | JetKVM | yes | yes | PNG (koid decodes H.264) | yes, read-only | yes |
+| [`linkr`](docs/linkr.md) | Radxa Linkr | yes | yes | JPEG | yes, always writable | no |
 | [`nanokvm-usb`](docs/nanokvm-usb.md) | Sipeed NanoKVM-USB, plugged into koid's machine | yes | yes | JPEG | no | no |
 | [`pikvm`](docs/pikvm.md) | PiKVM, and devices running its kvmd | yes | yes | JPEG | yes | yes |
 | [`raritan-legacy`](docs/raritan-legacy.md) | first-generation Raritan Dominion KX | yes | yes | PNG | no | no |
@@ -36,6 +37,12 @@ What has been tested on real hardware so far:
   console; mouse moves were accepted but not seen, and mouse clicks and
   scrolling were tried only against a fake JetKVM. See
   [docs/jetkvm.md](docs/jetkvm.md).
+- **linkr:** every command it has, on a Linkr with firmware 1.6.0 in
+  front of a ThinkPad T14s Gen 7, in ThinkPad Setup and in a Linux live
+  system booted from the Linkr's own virtual disk; only where the
+  absolute mouse lands on a target with more than one screen is still to
+  try. Most of them again on firmware 1.8.0, in front of a GNOME laptop.
+  See [docs/linkr.md](docs/linkr.md).
 - **nanokvm-usb:** snapshots and the keyboard, on a NanoKVM-USB in
   front of a Radxa Dragon Q8B in its UEFI menus and shell; every
   command it has, in front of a Qualcomm RB3gen2 running GNOME at several
@@ -125,6 +132,20 @@ koictl snapshot --format jpeg screen.jpg
 koictl storage insert --cdrom installer.iso
 koictl storage insert --push-file disk.img
 koictl storage eject
+koictl storage delete installer.iso
+koictl video view screen.mjpeg
+```
+
+While `storage insert` uploads an image to the KVM, koictl prints its
+progress on standard error, every 5 percent.
+
+`video view` writes the target's video as JPEG frames back to back
+(MJPEG) until Ctrl-C, over the socket only; `--fps N` keeps it to at most
+N frames a second. To record it as Matroska,
+with each frame timed as it arrived:
+
+```sh
+koictl video view - | ffmpeg -use_wallclock_as_timestamps 1 -f mjpeg -i - -c copy screen.mkv
 ```
 
 `-t NAME` picks the target instead of `KOI_TARGET`; `--socket` (or
@@ -162,7 +183,9 @@ the details.
 | `storage.insert` | present a disk image as a USB stick or CD drive |
 | `storage.eject` | disconnect it |
 | `storage.status` | what is being presented |
+| `storage.delete` | delete the KVM's stored copy of an image |
 | `kvm.reset` | reset the KVM device itself, not the target |
+| `video.view` | watch the target's video as JPEG frames on the same connection, over the socket only |
 
 A command the target's KVM cannot do is refused as unsupported before the
 KVM is touched.

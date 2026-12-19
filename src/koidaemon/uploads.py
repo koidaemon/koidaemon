@@ -28,6 +28,8 @@ from typing import BinaryIO, Callable
 from koidaemon.errors import BackendError, KoiError
 
 READ_CHUNK = 1024 * 1024
+# What koid calls a megabyte when it says how big an image is, as LAVA does.
+MEGABYTE = 1024 * 1024
 DIGEST_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
 # Images are stored on a KVM under a name made from their contents, so an
@@ -81,9 +83,18 @@ class DiskImage:
 
     name: str
     size: int
+    # Set by koid to hear how far an upload has got: called with how many
+    # bytes of the image the KVM has, and its size.
+    progress: Callable[[int, int], None] | None = None
 
     def digest(self) -> str:
         raise NotImplementedError
+
+    def report(self, done: int) -> None:
+        """Say how much of the image the KVM has so far."""
+        if self.progress is not None:
+            size = self.size
+            self.progress(min(done, size), size)
 
     def open(self) -> BinaryIO:
         """A reader that gives exactly size bytes of the image."""
