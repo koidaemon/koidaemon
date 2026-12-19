@@ -32,10 +32,13 @@ the target holds the KVM, and release() sends empty reports.
 
 from __future__ import annotations
 
+import fcntl
+import fractions
 import logging
 import os
 import pathlib
 import select
+import struct
 import subprocess
 import tempfile
 import termios
@@ -140,6 +143,46 @@ KEY_INTERVAL = 0.05
 # this many are captured and the last kept.
 SNAPSHOT_FRAMES = 5
 
+# VIDIOC_ENUM_FRAMEINTERVALS, from linux/videodev2.h: its struct
+# v4l2_frmivalenum is an index, the pixel format, width, height and type,
+# then a union of up to six numbers and two reserved.
+FRAME_INTERVAL = struct.Struct("<5I6I2I")
+VIDIOC_ENUM_FRAMEINTERVALS = (3 << 30) | (FRAME_INTERVAL.size << 16) | (ord("V") << 8) | 75
+V4L2_FRMIVAL_TYPE_DISCRETE = 1
+V4L2_PIX_FMT_MJPEG = int.from_bytes(b"MJPG", "little")
+
+
+def frame_rates(device: str, width: int, height: int) -> list[fractions.Fraction]:
+    """The frame rates a V4L2 capture device offers for MJPEG at width x
+    height, fastest first.  Empty if it offers that size at no fixed rate.
+    Another reader may be capturing meanwhile."""
+    fd = os.open(device, os.O_RDWR | os.O_NONBLOCK)
+    try:
+        rates = set()
+        for index in range(64):
+            request = FRAME_INTERVAL.pack(index, V4L2_PIX_FMT_MJPEG, width, height,
+                                          *[0] * 9)
+            try:
+                answer = FRAME_INTERVAL.unpack(
+                    fcntl.ioctl(fd, VIDIOC_ENUM_FRAMEINTERVALS, request))
+            except OSError:
+                # EINVAL past the last, or for a size it does not have.
+                break
+            kind, numerator, denominator = answer[4:7]
+            if kind != V4L2_FRMIVAL_TYPE_DISCRETE:
+                break
+            if numerator and denominator:
+                # An interval: seconds a frame.
+                rates.add(fractions.Fraction(denominator, numerator))
+        return sorted(rates, reverse=True)
+    finally:
+        os.close(fd)
+
+
+def fps_number(rate: fractions.Fraction) -> int | float:
+    """A frame rate for JSON: 50, or 29.97."""
+    return int(rate) if rate.denominator == 1 else round(float(rate), 2)
+
 
 def checksum(data: bytes) -> int:
     return sum(data) & 0xFF
@@ -227,6 +270,11 @@ class NanoKVMUSBBackend(Backend):
         # capture device, theirs or a snapshot's.
         self._view: MJPEGSource | None = None
         self._view_lock = threading.Lock()
+        # The rate the viewers' GStreamer captures at, None for the
+        # device's own.
+        self._view_rate: fractions.Fraction | None = None
+        # The device's frame rates at the capture size, read once.
+        self._rates: list[fractions.Fraction] | None = None
 
     @property
     def resource(self) -> str:
@@ -397,7 +445,8 @@ class NanoKVMUSBBackend(Backend):
             # capturing a frame, so the video is unknown; capture is the
             # size koid asks it for.
             "video": None,
-            "capture": {"width": self.width, "height": self.height},
+            "capture": {"width": self.width, "height": self.height,
+                        "fps": [fps_number(rate) for rate in self._frame_rates()]},
             "chip": self._chip_config(),
         }
 
@@ -503,29 +552,74 @@ class NanoKVMUSBBackend(Backend):
             self._view = None
         return self._view
 
+    def _frame_rates(self) -> list[fractions.Fraction]:
+        """The capture device's frame rates at the capture size, fastest
+        first, or empty if it does not say or cannot be asked now."""
+        if self._rates is None:
+            try:
+                self._rates = frame_rates(str(self.video), self.width, self.height)
+            except OSError as error:
+                # Not remembered: the device may be plugged in later.
+                LOG.debug("%s: cannot read the frame rates of %s: %s",
+                          self.target, self.video, error)
+                return []
+        return self._rates
+
+    def _capture_rate(self, fps: int | None) -> fractions.Fraction | None:
+        """The rate to capture at for a viewer who wants at most fps: the
+        slowest the device has that is at least fps, else its fastest.
+        None if the device does not say, to leave it to choose."""
+        rates = self._frame_rates()
+        if not rates:
+            return None
+        enough = [rate for rate in rates if fps is not None and rate >= fps]
+        return min(enough) if enough else rates[0]
+
+    def _view_command(self, rate: fractions.Fraction | None) -> list[str]:
+        caps = "image/jpeg,width=%d,height=%d" % (self.width, self.height)
+        if rate is not None:
+            caps += ",framerate=%d/%d" % (rate.numerator, rate.denominator)
+        # io-mode=mmap: by default v4l2src hands each frame on as a
+        # DMABUF, whose buffer the kernel maps into GStreamer page by
+        # page and unmaps again for every frame, which cost 8 times
+        # the CPU on a NanoPi M4 (see docs/nanokvm-usb.md).
+        return [
+            self.gst_launch, "-q",
+            "v4l2src", "device=%s" % self.video, "io-mode=mmap",
+            "!", caps,
+            "!", "multipartmux", "boundary=koid",
+            "!", "fdsink", "fd=1",
+        ]
+
     def view_open(self, fps: int | None = None) -> MJPEGSource:
         # A viewer who comes while another's video starts waits here, and
         # then joins it rather than starting a second.
         with self._view_lock:
-            if self._view is not None and self._view.join():
-                return self._view
+            rate = self._capture_rate(fps)
+            view = self._view
+            if view is not None and view.join():
+                if rate is None or self._view_rate is None or rate <= self._view_rate:
+                    return view
+                # This viewer wants more frames than the others: capture
+                # faster for everyone.  The rate stays up when it leaves,
+                # rather than stopping the video again.
+                LOG.info("%s: capturing at %s frames a second instead of %s, for a "
+                         "new viewer", self.target, fps_number(rate),
+                         fps_number(self._view_rate))
+                try:
+                    view.restart(self._view_command(rate), self.timeout)
+                except BaseException:
+                    view.release()
+                    raise
+                self._view_rate = rate
+                return view
             self._view = None
             if not os.access(self.video, os.R_OK | os.W_OK):
                 raise BackendError("cannot read %s" % self.video)
-            # io-mode=mmap: by default v4l2src hands each frame on as a
-            # DMABUF, whose buffer the kernel maps into GStreamer page by
-            # page and unmaps again for every frame, which cost 8 times
-            # the CPU on a NanoPi M4 (see docs/nanokvm-usb.md).
-            command = [
-                self.gst_launch, "-q",
-                "v4l2src", "device=%s" % self.video, "io-mode=mmap",
-                "!", "image/jpeg,width=%d,height=%d" % (self.width, self.height),
-                "!", "multipartmux", "boundary=koid",
-                "!", "fdsink", "fd=1",
-            ]
-            source = MJPEGSource(command, self.target)
+            source = MJPEGSource(self._view_command(rate), self.target)
             source.start(self.timeout)
             self._view = source
+            self._view_rate = rate
             return source
 
     # ------------------------------------------------------------------

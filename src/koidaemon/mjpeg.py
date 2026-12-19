@@ -162,25 +162,71 @@ class MJPEGSource(FrameSource):
         super().__init__(name)
         self._command = command
         self._process: subprocess.Popen | None = None
+        self._reader: threading.Thread | None = None
+        # Held while the process is swapped or stopped.
+        self._process_lock = threading.Lock()
 
     def start(self, timeout: float) -> None:
         """Run the process and wait for its first frame."""
-        try:
-            self._process = subprocess.Popen(self._command, stdin=subprocess.DEVNULL,
-                                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        except OSError as error:
-            raise BackendError("cannot run %s: %s" % (self._command[0], error.strerror)) \
-                from error
-        threading.Thread(target=self._read, name="koid-mjpeg-%s" % self._name,
-                         daemon=True).start()
+        with self._process_lock:
+            self._spawn()
         try:
             self.latest(timeout)
         except BaseException:
             self._stop()
             raise
 
-    def _read(self) -> None:
-        stream = self._process.stdout
+    def restart(self, command: list[str], timeout: float) -> None:
+        """Run command in place of the process, for the same viewers, and
+        wait for its first frame.  The old process stops first, as a
+        capture device serves one reader, so the viewers miss the frames
+        in between.  If the new one sends none, the video ends."""
+        with self._process_lock:
+            if self._done:
+                raise BackendError("the video of %s has ended" % self._name)
+            # Its reader sees it is no longer the process, and leaves the
+            # video running when it ends.
+            old, self._process = self._process, None
+            reader = self._reader
+        self._end(old)
+        if reader is not None:
+            # Frames still in the pipe are not the new process's.
+            reader.join(timeout=5)
+        with self._changed:
+            seen = self._sequence
+        with self._process_lock:
+            if self._done:
+                raise BackendError("the video of %s has ended" % self._name)
+            self._command = command
+            try:
+                self._spawn()
+            except BaseException:
+                self.finish()
+                raise
+        with self._changed:
+            self._changed.wait_for(lambda: self._sequence != seen or self._done, timeout)
+            if self._sequence != seen:
+                return
+        self.shutdown()
+        raise BackendError("no video frame from %s within %g seconds of starting it again"
+                           % (self._name, timeout))
+
+    def _spawn(self) -> None:
+        """Start the process, and a thread reading it.  The caller holds
+        _process_lock."""
+        try:
+            process = subprocess.Popen(self._command, stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError as error:
+            raise BackendError("cannot run %s: %s" % (self._command[0], error.strerror)) \
+                from error
+        self._process = process
+        self._reader = threading.Thread(target=self._read, args=(process,),
+                                        name="koid-mjpeg-%s" % self._name, daemon=True)
+        self._reader.start()
+
+    def _read(self, process: subprocess.Popen) -> None:
+        stream = process.stdout
         try:
             while True:
                 frame = read_part(stream)
@@ -196,11 +242,19 @@ class MJPEGSource(FrameSource):
         except (ValueError, OSError) as error:
             LOG.warning("%s: the video stream broke: %s", self._name, error)
         finally:
-            self.finish()
+            with self._process_lock:
+                replaced = process is not self._process
+            if not replaced:
+                self.finish()
 
     def _stop(self) -> None:
         self.finish()
-        process = self._process
+        with self._process_lock:
+            process = self._process
+        self._end(process)
+
+    @staticmethod
+    def _end(process: subprocess.Popen | None) -> None:
         if process is None or process.poll() is not None:
             return
         process.terminate()
