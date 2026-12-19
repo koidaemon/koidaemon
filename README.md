@@ -125,6 +125,16 @@ koictl snapshot --format jpeg screen.jpg
 koictl storage insert --cdrom installer.iso
 koictl storage insert --push-file disk.img
 koictl storage eject
+koictl video view screen.mjpeg
+```
+
+`video view` writes the target's video as JPEG frames back to back
+(MJPEG) until Ctrl-C, over the socket only; `--fps N` keeps it to at most
+N frames a second. To record it as Matroska,
+with each frame timed as it arrived:
+
+```sh
+koictl video view - | ffmpeg -use_wallclock_as_timestamps 1 -f mjpeg -i - -c copy screen.mkv
 ```
 
 `-t NAME` picks the target instead of `KOI_TARGET`; `--socket` (or
@@ -163,6 +173,7 @@ the details.
 | `storage.eject` | disconnect it |
 | `storage.status` | what is being presented |
 | `kvm.reset` | reset the KVM device itself, not the target |
+| `video.view` | watch the target's video as JPEG frames on the same connection, over the socket only |
 
 A command the target's KVM cannot do is refused as unsupported before the
 KVM is touched.

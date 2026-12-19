@@ -53,6 +53,31 @@ does not keep an image that fails the check. If the KVM fails part way,
 koid still reads the rest before replying. A client that stops sending
 for 60 seconds is given up on, and its connection closed.
 
+### Watching the video
+
+`video.view` hands the connection over to the target's video. For each
+frame koid sends
+
+```json
+{"ok": true, "frame": 38123}
+```
+
+and then exactly that many bytes, raw: one JPEG. The client stops
+watching by hanging up. If the video ends first, or sends no frame for
+10 seconds, the reply follows the last frame, as a `failed` error. A
+request koid refuses, such as one for a target with nothing to watch,
+gets its reply straight away and no frames.
+
+With `fps`, the client gets at most that many frames a second, each the
+newest when its turn comes. A backend may also capture fewer frames
+for it (see the backend's page).
+
+Everyone watching a target shares one capture. A client that reads
+slowly misses frames rather than falling behind, and one that reads
+nothing for 30 seconds is dropped. Commands for the target still run
+while anyone watches, and watching does not hold the KVM. Only the
+socket does this: over HTTP, `video.view` is refused as `invalid`.
+
 ## Over HTTP
 
 `POST /v1/command` takes a request as its body and returns the reply.
@@ -275,3 +300,15 @@ Needs `kvm.reset`. Resets the KVM device itself, not the target, and
 returns once it answers again. Anything held with `keyboard.down` or
 `mouse.down` is let go. Use it when the KVM has stopped answering or
 the target has lost its keyboard and mouse.
+
+### video.view
+
+Needs `video.view`. Sends the target's video as JPEG frames on the same
+connection until the client hangs up; see "Watching the video" above.
+
+| Argument | Type | |
+|---|---|---|
+| `fps` | whole number, at least 1 | optional; at most this many frames a second; by default every frame |
+
+Socket only. While anyone watches, `snapshot` answers with the newest
+frame rather than capturing one of its own.
