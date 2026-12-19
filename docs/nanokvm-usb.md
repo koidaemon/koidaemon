@@ -96,8 +96,8 @@ answer.
 | `mouse.*` | `0x04`: buttons, a position scaled to 0..4095, and a wheel step of at most 127 |
 | `mouse.*`, with `mouse = "relative"` | `0x05`: buttons, a move of at most 127 on each axis, and a wheel step |
 | `kvm.reset` | `0x0F` RESET, then GET_INFO until the chip answers |
-| `snapshot` | `gst-launch-1.0 v4l2src ! image/jpeg ! multifilesink`, or the newest frame while anyone watches |
-| `video.view` | `gst-launch-1.0 v4l2src ! image/jpeg ! multipartmux ! fdsink`, shared by everyone watching |
+| `snapshot` | `gst-launch-1.0 v4l2src io-mode=mmap ! image/jpeg ! multifilesink`, or the newest frame while anyone watches |
+| `video.view` | `gst-launch-1.0 v4l2src io-mode=mmap ! image/jpeg ! multipartmux ! fdsink`, shared by everyone watching |
 
 Every report the chip takes gives the whole state of the keyboard or
 mouse, so koid keeps what is held down with `keyboard.down` and
@@ -285,6 +285,15 @@ encoding them again, and stops when the last viewer leaves. Meanwhile
 device. koid drops any frame that does not start like a JPEG, which is
 how the MS2130's corrupt first frame (see [Video](#video)) looks;
 without that, the first viewer was handed it as the first picture.
+
+**GStreamer reads the device with `io-mode=mmap`.** Left to choose,
+v4l2src 1.26 exports each buffer as a DMABUF, and the kernel then maps
+the buffer into GStreamer page by page, and unmaps it again, for every
+frame. On a NanoPi M4 (RK3399) running Debian's GStreamer 1.26.2,
+GStreamer alone took 17.6% of a core at the MS2130's 50 frames a second
+that way, nearly all of it in the kernel's page table code, and 2.1% with
+`io-mode=mmap`: at 30 frames a second, 10.6% against 1.3%. The device
+refuses `io-mode=rw`.
 
 Viewers do not wait for the KVM's other commands: the picture starts
 while koid is, say, typing a long line.
