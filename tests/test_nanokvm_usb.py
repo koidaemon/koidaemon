@@ -604,7 +604,7 @@ def test_viewers_share_one_gstreamer(tmp_path, viewing_backend):
     assert first is second
     assert next(first.frames()) == make_jpeg(1280, 720)
     assert (tmp_path / "args").read_text() == (
-        "-q v4l2src device=%s ! image/jpeg,width=1280,height=720 "
+        "-q v4l2src device=%s io-mode=mmap ! image/jpeg,width=1280,height=720 "
         "! multipartmux boundary=koid ! fdsink fd=1" % (tmp_path / "video0"))
     first.release()
     assert first.running

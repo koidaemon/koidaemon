@@ -473,7 +473,8 @@ class NanoKVMUSBBackend(Backend):
         with tempfile.TemporaryDirectory(prefix="koid-") as directory:
             command = [
                 self.gst_launch, "-q",
-                "v4l2src", "device=%s" % self.video, "num-buffers=%d" % SNAPSHOT_FRAMES,
+                "v4l2src", "device=%s" % self.video, "io-mode=mmap",
+                "num-buffers=%d" % SNAPSHOT_FRAMES,
                 "!", "image/jpeg,width=%d,height=%d" % (self.width, self.height),
                 "!", "multifilesink", "location=%s" % os.path.join(directory, "frame-%05d.jpg"),
             ]
@@ -511,9 +512,13 @@ class NanoKVMUSBBackend(Backend):
             self._view = None
             if not os.access(self.video, os.R_OK | os.W_OK):
                 raise BackendError("cannot read %s" % self.video)
+            # io-mode=mmap: by default v4l2src hands each frame on as a
+            # DMABUF, whose buffer the kernel maps into GStreamer page by
+            # page and unmaps again for every frame, which cost 8 times
+            # the CPU on a NanoPi M4 (see docs/nanokvm-usb.md).
             command = [
                 self.gst_launch, "-q",
-                "v4l2src", "device=%s" % self.video,
+                "v4l2src", "device=%s" % self.video, "io-mode=mmap",
                 "!", "image/jpeg,width=%d,height=%d" % (self.width, self.height),
                 "!", "multipartmux", "boundary=koid",
                 "!", "fdsink", "fd=1",
