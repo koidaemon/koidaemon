@@ -248,7 +248,9 @@ cannot tell this from a target showing a nearly black screen. Look at
 `status` reports `video` as null and, as `capture`, the configured
 `width` and `height` and the frame rates the capture device offers at
 that size, fastest first (`"fps": [50, 30, 25, 20, 10]` for an MS2109 at
-1920x1080), or an empty list if it does not say. The MS2130 does not tell koid the target's own
+1920x1080), or an empty list if it does not say. `targets` lists the
+same rates as the target's `fps`, so a client can offer them before
+anyone watches. The MS2130 does not tell koid the target's own
 resolution; it
 scales whatever the target sends to fill the size koid asks for, without
 keeping its shape. A 1024x768 or 1280x1024 picture captured at 1920x1080
