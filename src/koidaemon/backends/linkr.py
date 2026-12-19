@@ -438,9 +438,11 @@ class LinkrBackend(Backend):
             self._view = None
         return self._view
 
-    def view_open(self) -> LinkrView:
+    def view_open(self, fps: int | None = None) -> LinkrView:
         # A viewer who comes while another's video is starting, which takes
-        # a few seconds, waits here and then joins it.
+        # a few seconds, waits here and then joins it.  fps is not passed
+        # on: the Linkr's MJPEG has no frame rate setting that koid knows
+        # of, so each viewer is only sent fewer frames.
         with self._view_lock:
             if self._view is not None and self._view.join():
                 return self._view

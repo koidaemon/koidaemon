@@ -250,6 +250,11 @@ when the target sends no video: with no HDMI signal, a Linkr running
 firmware 1.8.0 sends nothing on the media WebSocket, and may close it
 after 20 seconds or more. Everyone watching shares the one media WebSocket.
 
+A viewer's `fps` is not passed on to the Linkr, which sends 25 to 60
+frames a second whatever is asked: koid knows of no frame rate setting
+for its MJPEG. koid still reads every frame, and only sends each viewer
+fewer.
+
 **The Linkr's video stalls.** Now and then a new media WebSocket sends
 one picture, or a few, and then nothing, while the connection stays
 open; on a Linkr running firmware 1.6.0 this happened to a third to a

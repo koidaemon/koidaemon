@@ -863,6 +863,15 @@ def test_viewers_share_the_linkrs_frames(device, storage_backend):
     assert device.codec_writes == [1]
 
 
+def test_a_viewer_asking_for_fewer_frames_shares_them(device, storage_backend):
+    first = storage_backend.view_open(5)
+    second = storage_backend.view_open()
+    assert first is second
+    assert next(first.frames(fps=5)) == device.media_frames[0]
+    first.release()
+    second.release()
+
+
 def test_snapshots_come_from_the_viewers_frames(device, storage_backend):
     view = storage_backend.view_open()
     snapshot = storage_backend.snapshot()
