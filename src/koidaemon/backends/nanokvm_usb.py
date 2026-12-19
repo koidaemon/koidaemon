@@ -285,6 +285,8 @@ class NanoKVMUSBBackend(Backend):
         description["serial"] = str(self.serial)
         description["video"] = str(self.video)
         description["mouse"] = self.mouse_mode
+        # So that a client can offer the rates before anyone watches.
+        description["fps"] = [fps_number(rate) for rate in self._frame_rates()]
         return description
 
     @property

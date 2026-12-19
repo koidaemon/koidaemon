@@ -185,6 +185,11 @@ def test_status_gives_the_frame_rates(chip, backend, rates):
     assert rates == [(str(backend.video), 1920, 1080)]
 
 
+def test_targets_lists_the_frame_rates(tmp_path, rates):
+    backend = make_backend(tmp_path, "/dev/null")
+    assert backend.describe()["fps"] == [50, 30, 25, 20, 10]
+
+
 def test_status_reads_the_chip_config_once(chip, backend):
     first = backend.status()
     chip.frames.clear()
