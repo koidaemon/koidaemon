@@ -129,7 +129,8 @@ koictl video view screen.mjpeg
 ```
 
 `video view` writes the target's video as JPEG frames back to back
-(MJPEG) until Ctrl-C, over the socket only. To record it as Matroska,
+(MJPEG) until Ctrl-C, over the socket only; `--fps N` keeps it to at most
+N frames a second. To record it as Matroska,
 with each frame timed as it arrived:
 
 ```sh

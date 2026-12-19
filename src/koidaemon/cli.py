@@ -217,6 +217,7 @@ def _koictl_parser() -> argparse.ArgumentParser:
         "view", help="save the video as JPEG frames back to back (MJPEG) until "
                      "interrupted; over the socket only")
     view.add_argument("output", help='file to write, or "-" for standard output')
+    view.add_argument("--fps", type=int, help="at most this many frames a second")
     return parser
 
 
@@ -277,11 +278,11 @@ def _save_snapshot(client: Client, target: str, output: str, chosen: str | None)
           file=sys.stderr)
 
 
-def _save_video(client: Client, target: str, output: str) -> None:
+def _save_video(client: Client, target: str, output: str, fps: int | None = None) -> None:
     """Write the video's frames until Ctrl-C, or until whoever reads
     standard output, such as ffplay, goes away.  The file is opened at the
     first frame, so a target that cannot be watched leaves none behind."""
-    frames = client.view(target)
+    frames = client.view(target, fps)
     stream = None
     saved = 0
     try:
@@ -332,7 +333,7 @@ def koictl_main(argv: list[str] | None = None) -> int:
             _save_snapshot(client, target, args.output, args.format)
             return 0
         if name == "video.view":
-            _save_video(client, target, args.output)
+            _save_video(client, target, args.output, args.fps)
             return 0
         if name == "storage.insert":
             result = client.storage_insert(target, **request)

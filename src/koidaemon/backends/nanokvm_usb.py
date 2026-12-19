@@ -503,7 +503,7 @@ class NanoKVMUSBBackend(Backend):
             self._view = None
         return self._view
 
-    def view_open(self) -> MJPEGSource:
+    def view_open(self, fps: int | None = None) -> MJPEGSource:
         # A viewer who comes while another's video starts waits here, and
         # then joins it rather than starting a second.
         with self._view_lock:

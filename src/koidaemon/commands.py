@@ -132,7 +132,9 @@ COMMANDS = {command.name: command for command in (
     Command("kvm.reset", "reset the KVM device itself, not the target", KVM_RESET),
 
     Command("video.view", "watch the target's video: JPEG frames on this connection until "
-                          "it closes (socket only)", VIDEO_VIEW),
+                          "it closes (socket only)", VIDEO_VIEW, (
+        Argument("fps", int, "at most this many frames a second; by default every frame"),
+    )),
 )}
 
 
@@ -209,6 +211,9 @@ def _check_meaning(name: str, args: dict) -> None:
             raise InvalidRequest("give both x and y, or neither")
         if not 1 <= args["count"] <= MAX_CLICKS:
             raise InvalidRequest("count must be 1 to %d" % MAX_CLICKS)
+
+    if name == "video.view" and args["fps"] is not None and args["fps"] < 1:
+        raise InvalidRequest("fps must be at least 1")
 
     if name == "mouse.scroll" and abs(args["notches"]) > MAX_SCROLL:
         raise InvalidRequest("notches must be within ±%d" % MAX_SCROLL)

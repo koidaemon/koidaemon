@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import subprocess
 import threading
+import time
 
 from koidaemon.errors import BackendError
 
@@ -126,17 +127,30 @@ class FrameSource:
                                    % (self._name, timeout))
             return self._frame
 
-    def frames(self, timeout: float = FRAME_TIMEOUT):
+    def frames(self, timeout: float = FRAME_TIMEOUT, fps: int | None = None):
         """Yield each new frame, until the source stops or none comes
-        within timeout seconds."""
+        within timeout seconds.  With fps, yield at most that many a
+        second, each the newest when its turn comes."""
+        interval = 1 / fps if fps else 0.0
         seen = 0
+        # When the next frame may go, with fps.
+        due = None
         while True:
             with self._changed:
+                if due is not None:
+                    self._changed.wait_for(lambda: self._done, due - time.monotonic())
                 self._changed.wait_for(lambda: self._sequence != seen or self._done, timeout)
                 if self._sequence == seen:
                     return
                 seen = self._sequence
                 frame = self._frame
+            if interval:
+                now = time.monotonic()
+                # Keep to the beat while frames come faster than fps, but
+                # after a pause start again from now, rather than sending
+                # the frames missed in a burst.
+                due = due + interval if due is not None and now < due + interval \
+                    else now + interval
             yield frame
 
     def _stop(self) -> None:
