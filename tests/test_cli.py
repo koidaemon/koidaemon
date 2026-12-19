@@ -176,8 +176,12 @@ class TwoFrames:
     viewers = 1
     running = False
     frame_timeout = 10.0
+    asked = []
 
-    def frames(self, timeout=None):
+    def __init__(self, fps=None):
+        self.asked.append(fps)
+
+    def frames(self, timeout=None, fps=None):
         yield b"one"
         yield b"two"
 
@@ -187,6 +191,7 @@ class TwoFrames:
 
 @pytest.fixture
 def viewable(backend):
+    TwoFrames.asked = []
     backend.view_open = TwoFrames
 
 
@@ -198,6 +203,12 @@ def test_video_view_saves_the_frames(socket_path, viewable, tmp_path, capsys):
     err = capsys.readouterr().err
     assert "saved 2 frames to %s" % output in err
     assert "the video of board ended" in err
+
+
+def test_video_view_at_a_frame_rate(socket_path, viewable, capsysbinary):
+    assert koictl(socket_path, "video", "view", "--fps", "5", "-") == cli.EXIT_FAILED
+    assert capsysbinary.readouterr().out == b"onetwo"
+    assert TwoFrames.asked == [5]
 
 
 def test_video_view_to_standard_output(socket_path, viewable, capsysbinary):

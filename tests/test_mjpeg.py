@@ -4,6 +4,8 @@
 
 import io
 import sys
+import threading
+import time
 
 import pytest
 
@@ -125,3 +127,89 @@ def test_a_viewer_of_a_quiet_source_gives_up():
         source.latest(0.05)
     assert list(source.frames(timeout=0.05)) == []
     assert source.running
+
+
+def test_a_viewer_gets_at_most_fps_frames_a_second():
+    source = FrameSource("board")
+    stop = threading.Event()
+
+    def publish():
+        number = 0
+        while not stop.is_set():
+            source.publish(b"%d" % number)
+            number += 1
+            time.sleep(0.002)
+
+    thread = threading.Thread(target=publish)
+    thread.start()
+    times, frames = [], []
+    try:
+        for frame in source.frames(timeout=1, fps=20):
+            times.append(time.monotonic())
+            frames.append(int(frame))
+            if len(frames) == 11:
+                break
+    finally:
+        stop.set()
+        thread.join()
+    # Ten gaps of a twentieth of a second, each to the newest frame.
+    assert 0.45 <= times[-1] - times[0] < 0.7
+    assert frames == sorted(frames)
+    assert frames[-1] - frames[0] > 50
+
+
+def test_a_slowed_viewer_stops_with_its_source():
+    source = FrameSource("board")
+    source.publish(b"\xff\xd8one")
+    frames = source.frames(timeout=5, fps=1)
+    assert next(frames) == b"\xff\xd8one"
+    started = time.monotonic()
+    threading.Timer(0.1, source.finish).start()
+    assert list(frames) == []
+    # Not after the rest of the second.
+    assert time.monotonic() - started < 0.5
+
+
+def command(tmp_path, name, count=3, after="time.sleep(60)", before=""):
+    script = tmp_path / name
+    script.write_text(SCRIPT % {"count": count, "after": after, "before": before})
+    return [sys.executable, str(script)]
+
+
+def test_a_restart_keeps_the_viewers(tmp_path):
+    source = make_source(tmp_path, count=1)
+    source.start(5)
+    frames = source.frames(timeout=5)
+    assert next(frames) == b"\xff\xd8frame0"
+    old = source._process
+    source.restart(command(tmp_path, "new.py", count=1), 5)
+    assert old.poll() is not None
+    assert source.running and source.viewers == 1
+    assert next(frames) == b"\xff\xd8frame0"
+    assert source._process is not old
+    source.release()
+    assert not source.running
+
+
+def test_a_restart_that_sends_nothing_ends_the_video(tmp_path):
+    source = make_source(tmp_path, count=1)
+    source.start(5)
+    with pytest.raises(BackendError, match="of starting it again"):
+        source.restart(command(tmp_path, "quiet.py", count=0), 0.5)
+    assert not source.running
+
+
+def test_a_restart_that_cannot_run_ends_the_video(tmp_path):
+    source = make_source(tmp_path, count=1)
+    source.start(5)
+    with pytest.raises(BackendError, match="cannot run"):
+        source.restart([str(tmp_path / "missing")], 1)
+    assert not source.running
+
+
+def test_no_restart_once_the_video_has_ended(tmp_path):
+    source = make_source(tmp_path, count=1)
+    source.start(5)
+    source.shutdown()
+    with pytest.raises(BackendError, match="has ended"):
+        source.restart(command(tmp_path, "new.py"), 1)

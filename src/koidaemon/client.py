@@ -199,13 +199,14 @@ class Client:
     def targets(self) -> dict:
         return self.call("targets")["targets"]
 
-    def view(self, target: str):
+    def view(self, target: str, fps: int | None = None):
         """Watch the target's video: yields each frame, a JPEG, until the
-        video ends, which raises the error koid gives.  Closing the
-        generator stops watching.  Only over the socket."""
+        video ends, which raises the error koid gives.  With fps, at most
+        that many frames a second.  Closing the generator stops watching.
+        Only over the socket."""
         if self.url:
             raise KoiError("watching the video works only over koid's socket")
-        request = self._request("video.view", target, {})
+        request = self._request("video.view", target, {} if fps is None else {"fps": fps})
         with self._connect() as connection:
             connection.sendall(json.dumps(request).encode() + b"\n")
             with connection.makefile("rb") as replies:

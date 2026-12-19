@@ -281,7 +281,7 @@ class Daemon:
             # command back for as long as anyone watched.  Watching
             # neither selects the target nor holds the KVM, so only a
             # KVM that serves one target can offer it.
-            return self._watch(target, backend, receive)
+            return self._watch(target, backend, receive, args["fps"])
 
         LOG.info("%s: %s", target, name)
         device = self._devices[backend.resource]
@@ -297,20 +297,21 @@ class Daemon:
             result["kvm"] = device.state()
         return result
 
-    def _watch(self, target: str, backend: Backend, receive) -> dict:
-        """Send a target's video to a socket client, frame by frame, until
-        it hangs up or the video ends."""
+    def _watch(self, target: str, backend: Backend, receive, fps: int | None) -> dict:
+        """Send a target's video to a socket client, frame by frame, at
+        most fps a second, until it hangs up or the video ends."""
         send_frame = getattr(receive, "send_frame", None)
         if send_frame is None:
             raise InvalidRequest("video.view works only on koid's socket")
-        source = backend.view_open()
-        LOG.info("%s: watching over the socket (%d watching)", target, source.viewers)
+        source = backend.view_open(fps)
+        LOG.info("%s: watching over the socket%s (%d watching)", target,
+                 "" if fps is None else " at up to %d fps" % fps, source.viewers)
         started = time.monotonic()
         problem = None
         try:
             # frames() gives the newest frame each time, so a client that
             # reads slowly misses frames rather than falling behind.
-            for frame in source.frames():
+            for frame in source.frames(fps=fps):
                 send_frame(frame)
             if source.running:
                 how = "no frame for %g seconds" % source.frame_timeout

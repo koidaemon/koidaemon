@@ -21,7 +21,8 @@ from koidaemon import daemon as daemon_module
 from koidaemon.backends.base import Snapshot
 from koidaemon.client import Client
 from koidaemon.daemon import MAX_REQUEST, Daemon, duration
-from koidaemon.errors import BackendError, Busy, KoiError, UnknownTarget, Unsupported
+from koidaemon.errors import (BackendError, Busy, InvalidRequest, KoiError, UnknownTarget,
+                             Unsupported)
 
 from koidaemon.mjpeg import FrameSource
 
@@ -678,8 +679,10 @@ class ViewedBackend(RecordingBackend):
         super().__init__("board")
         self.source: FrameSource | None = None
         self.opened = 0
+        self.fps = []
 
-    def view_open(self):
+    def view_open(self, fps=None):
+        self.fps.append(fps)
         if self.source is not None and self.source.join():
             return self.source
         self.opened += 1
@@ -724,6 +727,28 @@ def test_frames_over_the_socket(watched, caplog):
     wait_for(lambda: not backend.source.running)
     assert "board: watching over the socket (1 watching)" in caplog.text
     wait_for(lambda: "stopped watching over the socket after 0s: it went away" in caplog.text)
+
+
+def test_a_viewer_can_ask_for_fewer_frames(watched, caplog):
+    backend, client, _ = watched
+    caplog.set_level(logging.INFO, logger="koidaemon.daemon")
+    frames = client.view("board", fps=5)
+    assert next(frames) == b"one"
+    assert backend.fps == [5]
+    assert "board: watching over the socket at up to 5 fps (1 watching)" in caplog.text
+    started = time.monotonic()
+    backend.source.publish(b"two")
+    assert next(frames) == b"two"
+    # The second frame waited its turn.
+    assert time.monotonic() - started > 0.1
+    frames.close()
+
+
+def test_a_frame_rate_below_one_is_refused(watched):
+    backend, client, _ = watched
+    with pytest.raises(InvalidRequest, match="fps must be at least 1"):
+        next(client.view("board", fps=0))
+    assert backend.opened == 0
 
 
 def test_viewers_share_one_source(watched):
@@ -811,7 +836,7 @@ def test_a_viewer_that_hangs_up_before_any_frame(watched, monkeypatch, caplog, c
     caplog.set_level(logging.INFO, logger="koidaemon.daemon")
     monkeypatch.setattr(FrameSource, "frame_timeout", 0.2)
 
-    def view_open():
+    def view_open(fps=None):
         # A video that has yet to send its first frame
         backend.source = FrameSource("board")
         return backend.source

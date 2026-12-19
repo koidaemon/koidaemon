@@ -85,6 +85,10 @@ stalls), the reply follows the last frame, as a `failed` error. A
 request koid refuses, such as one for a target with nothing to watch,
 gets its reply straight away and no frames.
 
+With `fps`, the client gets at most that many frames a second, each the
+newest when its turn comes. A backend may also capture fewer frames
+for it (see the backend's page).
+
 Everyone watching a target shares one capture. A client that reads
 slowly misses frames rather than falling behind, and one that reads
 nothing for 30 seconds is dropped. Commands for the target still run
@@ -336,5 +340,10 @@ the target has lost its keyboard and mouse.
 
 Needs `video.view`. Sends the target's video as JPEG frames on the same
 connection until the client hangs up; see "Watching the video" above.
+
+| Argument | Type | |
+|---|---|---|
+| `fps` | whole number, at least 1 | optional; at most this many frames a second; by default every frame |
+
 Socket only. While anyone watches, `snapshot` answers with the newest
 frame rather than capturing one of its own.

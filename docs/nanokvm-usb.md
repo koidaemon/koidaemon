@@ -96,8 +96,8 @@ answer.
 | `mouse.*` | `0x04`: buttons, a position scaled to 0..4095, and a wheel step of at most 127 |
 | `mouse.*`, with `mouse = "relative"` | `0x05`: buttons, a move of at most 127 on each axis, and a wheel step |
 | `kvm.reset` | `0x0F` RESET, then GET_INFO until the chip answers |
-| `snapshot` | `gst-launch-1.0 v4l2src ! image/jpeg ! multifilesink`, or the newest frame while anyone watches |
-| `video.view` | `gst-launch-1.0 v4l2src ! image/jpeg ! multipartmux ! fdsink`, shared by everyone watching |
+| `snapshot` | `gst-launch-1.0 v4l2src io-mode=mmap ! image/jpeg ! multifilesink`, or the newest frame while anyone watches |
+| `video.view` | `gst-launch-1.0 v4l2src io-mode=mmap ! image/jpeg,framerate=R ! multipartmux ! fdsink`, shared by everyone watching |
 
 Every report the chip takes gives the whole state of the keyboard or
 mouse, so koid keeps what is held down with `keyboard.down` and
@@ -245,8 +245,10 @@ picture, where the pikvm backend fails with "no video signal". koid
 cannot tell this from a target showing a nearly black screen. Look at
 `status` instead: `usb_connected: false` usually means the target is off.
 
-`status` reports `video` as null and the configured `width` and
-`height` as `capture`. The MS2130 does not tell koid the target's own
+`status` reports `video` as null and, as `capture`, the configured
+`width` and `height` and the frame rates the capture device offers at
+that size, fastest first (`"fps": [50, 30, 25, 20, 10]` for an MS2109 at
+1920x1080), or an empty list if it does not say. The MS2130 does not tell koid the target's own
 resolution; it
 scales whatever the target sends to fill the size koid asks for, without
 keeping its shape. A 1024x768 or 1280x1024 picture captured at 1920x1080
@@ -285,6 +287,26 @@ encoding them again, and stops when the last viewer leaves. Meanwhile
 device. koid drops any frame that does not start like a JPEG, which is
 how the MS2130's corrupt first frame (see [Video](#video)) looks;
 without that, the first viewer was handed it as the first picture.
+
+**The viewers' frame rate.** koid asks the capture device for its frame
+rates at the capture size, and runs GStreamer at the slowest that is at
+least the fastest any viewer asked for with `fps`, or at its fastest for
+a viewer who did not ask. A viewer who wants more than the capture gives
+restarts it at the higher rate for everyone, which takes about a second;
+the rate stays up when that viewer leaves, rather than restarting it again.
+Each viewer still gets no more than the `fps` it asked for. Capturing
+fewer frames costs less all the way down: GStreamer took 2.1% of a
+NanoPi M4 core at 50 frames a second, 1.3% at 30 and 0.4% at 10 (with
+`io-mode=mmap`, below).
+
+**GStreamer reads the device with `io-mode=mmap`.** Left to choose,
+v4l2src 1.26 exports each buffer as a DMABUF, and the kernel then maps
+the buffer into GStreamer page by page, and unmaps it again, for every
+frame. On a NanoPi M4 (RK3399) running Debian's GStreamer 1.26.2,
+GStreamer alone took 17.6% of a core at the MS2130's 50 frames a second
+that way, nearly all of it in the kernel's page table code, and 2.1% with
+`io-mode=mmap`: at 30 frames a second, 10.6% against 1.3%. The device
+refuses `io-mode=rw`.
 
 Viewers do not wait for the KVM's other commands: the picture starts
 while koid is, say, typing a long line.
