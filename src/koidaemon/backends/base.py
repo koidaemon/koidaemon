@@ -197,10 +197,15 @@ class Backend:
     def kvm_reset(self) -> None:
         raise Unsupported("%s cannot be reset" % self.name)
 
-    def view_open(self):
+    def view_open(self, fps: int | None = None):
         """Add a viewer of the video, and return the koidaemon.mjpeg
         FrameSource that everyone watching the target shares.  The viewer
         reads its frames() and calls its release() when it is done.
+
+        fps is the most frames a second the viewer wants, or None for
+        every frame.  The viewer gets no more than that whatever the
+        backend does, so a backend may ignore it, or use it to capture
+        fewer frames.
 
         Called alongside other calls, not in turn with them, so that a
         viewer need not wait for a long command: the backend keeps the
