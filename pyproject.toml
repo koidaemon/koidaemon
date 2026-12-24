@@ -7,7 +7,7 @@ name = "koidaemon"
 version = "0.2.0"
 description = "A daemon that drives the keyboard, mouse, screen and USB storage of machines behind KVM-over-IP devices"
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
 authors = [{ name = "Matt H", email = "code@mattface.org" }]
 requires-python = ">=3.13"
 # cryptography does the RSA step of the raritan-legacy backend's SSL 3.0
