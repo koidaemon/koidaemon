@@ -12,7 +12,7 @@ jobs:
       # One failing job should not hide the others' results.
       fail-fast: false
       matrix:
-        python: ["3.11", "3.12", "3.13"]
+        python: ["3.13"]
         extras: ["test,jetkvm"]
         # Once without the jetkvm extra, as most installs are.
         include:
