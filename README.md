@@ -50,7 +50,7 @@ To add one, see [docs/backends.md](docs/backends.md).
 
 ## Install
 
-Needs Python 3.11 or later.
+Needs Python 3.13 or later.
 
 ```sh
 python3 -m venv .venv
