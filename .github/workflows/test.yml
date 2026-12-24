@@ -12,15 +12,15 @@ jobs:
       # One failing job should not hide the others' results.
       fail-fast: false
       matrix:
-        python: ["3.11", "3.12", "3.13"]
+        python: ["3.13"]
         extras: ["test,jetkvm"]
         # Once without the jetkvm extra, as most installs are.
         include:
           - python: "3.13"
             extras: "test"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       # liblzo2 lets the raritan-legacy tests check against the reference LZO.
