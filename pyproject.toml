@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools==84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -12,12 +12,12 @@ authors = [{ name = "Matt H", email = "code@mattface.org" }]
 requires-python = ">=3.13"
 # cryptography does the RSA step of the raritan-legacy backend's SSL 3.0
 # handshake, and Pillow converts snapshots between formats.
-dependencies = ["cryptography", "pillow"]
+dependencies = ["cryptography==51.0.1", "pillow==13.0.0"]
 
 [project.optional-dependencies]
-test = ["pytest"]
+test = ["pytest==9.2.0"]
 # WebRTC for the jetkvm backend: big, so only installed on request.
-jetkvm = ["aiortc", "av"]
+jetkvm = ["aiortc==1.18.0", "av==19.1.0"]
 
 [project.scripts]
 koid = "koidaemon.cli:koid"
