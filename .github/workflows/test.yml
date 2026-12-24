@@ -23,7 +23,7 @@ jobs:
         with:
           # The tags, which the version comes from.
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       # liblzo2 lets the raritan-legacy tests check against the reference LZO.
