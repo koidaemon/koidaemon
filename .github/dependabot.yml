@@ -1,0 +1,21 @@
+# Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+#
+# SPDX-License-Identifier: MIT
+
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # One pull request for all the actions, not one each.
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # One pull request each, so that an update that breaks something does
+  # not hold up the others.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
