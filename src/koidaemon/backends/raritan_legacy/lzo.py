@@ -5,10 +5,11 @@
 """LZO1X decompression, in pure Python.
 
 The switch compresses screen data with LZO1X.  Python has no LZO module in
-its standard library, and the data is small (one packet at a time), so the
-classic decompressor is written out here.  The structure follows
-lzo1x_decompress() from the LZO library: a literal run, then a sequence of
-matches, each optionally followed by up to three literal bytes.
+its standard library, and the data is small (one packet at a time), so a
+decompressor is written out here.  It is an independent implementation of
+the stream format, not a port of the LZO library.  A stream is a literal
+run, then a sequence of matches, each optionally followed by up to three
+literal bytes.
 
 Match encodings, chosen by the first byte t of the instruction:
 
