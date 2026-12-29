@@ -2,6 +2,8 @@
 
 For [JetKVM](https://jetkvm.com). koid talks to the JetKVM itself, over WebRTC, as the JetKVM's web interface does. Tested with firmware 0.5.10 on a board with a 1920x1080 Linux console: `status`, `snapshot`, `keyboard`, `storage` (a stick the board could read, ejected again by `release`) and `release`. The mouse accepted moves, but a text console shows no pointer, so clicks and scrolling are tested only against a fake JetKVM that follows the 0.5.10 firmware source.
 
+Also tried on a JetKVM Mini (SKU `jetkvm-mini-ethernet`) with firmware 0.5.26, in noPassword mode, in front of a 1280x720 screen: `status`, `snapshot`, `keyboard.press`, `keyboard.down`, `keyboard.up`, `mouse.move`, `mouse.scroll`, `storage` (a stick and a CD drive, from a file and pushed, ejected by `storage.eject` and by `release`) and `release`. That firmware refuses the signaling WebSocket without the `Origin` of its own web interface, which koid sends, and keeps a session that another one took over open while ignoring its input; it says so on the signaling WebSocket, where koid listens. The Mini keeps its images on a microSD card: without one, `storage` commands fail with "virtual media storage unavailable".
+
 | | |
 |---|---|
 | Keyboard | yes |

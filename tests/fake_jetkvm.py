@@ -66,6 +66,9 @@ class FakeJetKVM:
         # Answer every login after the first with 429, as the rate limit does
         # for logins in quick succession.
         self.limit_logins = False
+        # Refuse the signaling WebSocket without the device's own Origin,
+        # as firmware 0.5.26 does.
+        self.require_origin = False
         self.sessions = 0
         # Of those, the ones that asked for video.
         self.video_sessions = 0
@@ -83,6 +86,8 @@ class FakeJetKVM:
         self.stop_upload_after: int | None = None
         self._uploads: dict[str, tuple[str, int]] = {}
         self._peers: list[tuple[RTCPeerConnection, list]] = []
+        # How to send on each signaling WebSocket still open.
+        self._signalers: list = []
         self._tasks: list[asyncio.Task] = []
         self._loop = asyncio.new_event_loop()
         self._loop_thread = threading.Thread(target=self._loop.run_forever, daemon=True)
@@ -136,6 +141,15 @@ class FakeJetKVM:
                     self._event(channel, "otherSessionConnected", None)
             await pc.close()
 
+    def take_over(self) -> None:
+        """What firmware 0.5.26 does when another session takes over: it
+        says so on the signaling WebSocket, and leaves the peer connected."""
+        for send in list(self._signalers):
+            try:
+                send({"type": "other-session-connected"})
+            except OSError:
+                pass
+
     # ------------------------------------------------------------------
     # HTTP and signaling
     # ------------------------------------------------------------------
@@ -169,6 +183,8 @@ class FakeJetKVM:
             def do_GET(self) -> None:
                 if self.path != "/webrtc/signaling/client":
                     return self._answer(404, {"error": "not found"})
+                if fake.require_origin and self.headers.get("Origin") != fake.url:
+                    return self._answer(403, {"error": "Device UI origin required"})
                 if not self._authorized():
                     return self._answer(401, {"error": "Unauthorized"})
                 self.send_response(101)
@@ -231,6 +247,13 @@ class FakeJetKVM:
             handler.wfile.flush()
 
         send({"type": "device-metadata", "data": {"deviceVersion": "0.5.10"}})
+        self._signalers.append(send)
+        try:
+            self._follow(handler, send)
+        finally:
+            self._signalers.remove(send)
+
+    def _follow(self, handler, send) -> None:
         while True:
             try:
                 opcode, payload = websocket.read_frame(handler.rfile)
