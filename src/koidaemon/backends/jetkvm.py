@@ -7,7 +7,8 @@
 Talks to the JetKVM the way its web interface does: a WebRTC session, set
 up over the WebSocket at /webrtc/signaling/client, carries the H.264 video
 and two data channels, "rpc" (JSON-RPC 2.0) and "hidrpc" (binary keyboard
-and mouse reports).  Tested with firmware 0.5.10.
+and mouse reports).  Tested with firmware 0.5.10, and 0.5.26 on a
+JetKVM Mini.
 
 WebRTC needs aiortc and av, which koidaemon does not install by default:
 pip install 'koidaemon[jetkvm]'.  Without them every command fails.
@@ -206,7 +207,11 @@ class _Session:
         self._hid.on("open", lambda: _settle(ready[1]))
         self._handshake = ready[2]
 
-        headers = {"Cookie": "authToken=" + cookie} if cookie else {}
+        # Newer firmware (seen on 0.5.x on a JetKVM Mini) refuses the
+        # signaling WebSocket without the Origin of its own web interface.
+        headers = {"Origin": self.url}
+        if cookie:
+            headers["Cookie"] = "authToken=" + cookie
         url = self.url.replace("http", "ws", 1) + SIGNALING_PATH
         self._ws = WebSocket(url, headers, self.backend.tls, self.timeout, self._on_signal)
         try:
@@ -256,6 +261,10 @@ class _Session:
                 kind, data = message.get("type"), message.get("data")
                 if "error" in message:
                     self._lose("%s refused the WebRTC session: %s" % (self.url, message["error"]))
+                elif kind == "other-session-connected":
+                    # Newer firmware (0.5.26) says so here instead of on rpc,
+                    # and leaves this session open but ignores its input.
+                    self._lose("%s: another session took over the JetKVM" % self.url)
                 elif kind == "answer":
                     answer = json.loads(base64.b64decode(data))
                     await self._pc.setRemoteDescription(

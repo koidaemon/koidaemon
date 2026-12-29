@@ -215,6 +215,25 @@ def test_taken_over(fake, backend):
     assert fake.sessions == 2
 
 
+def test_taken_over_said_on_signaling(fake, backend):
+    # Firmware 0.5.26 says so on the signaling WebSocket only, and keeps
+    # the old session open while it ignores its input.
+    connect(backend)
+    session = backend._session
+    fake.take_over()
+    wait_for(lambda: session.lost)
+    connect(backend)
+    assert backend._session is not session
+    assert fake.sessions == 2
+
+
+def test_the_origin_is_sent(fake, backend):
+    # Firmware 0.5.26 refuses the signaling WebSocket without it.
+    fake.require_origin = True
+    connect(backend)
+    assert fake.sessions == 1
+
+
 def test_taken_over_before_the_jetkvm_says_so(fake, backend):
     # The channels can close before otherSessionConnected arrives.
     connect(backend)
