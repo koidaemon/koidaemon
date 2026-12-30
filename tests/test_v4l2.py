@@ -61,6 +61,30 @@ def test_snapshot(tmp_path, gst):
     assert (snapshot.width, snapshot.height) == (1280, 720)
 
 
+def test_frames_without_a_picture_are_skipped(tmp_path):
+    """As from an MS2109: the tail of a picture first, then every other
+    frame empty."""
+    picture, empty = make_jpeg(1280, 720), b"\xff\xd8\xff\xd9"
+    (tmp_path / "video0").write_bytes(b"")
+    gst = tmp_path / "gst-launch"
+    backend = make_backend(tmp_path, gst_launch=str(gst))
+
+    def sends(*frames):
+        gst.write_text("""#!%s
+import sys
+[location] = [argument[9:] for argument in sys.argv if argument.startswith("location=")]
+for number, frame in enumerate(%r):
+    open(location %% number, "wb").write(frame)
+""" % (sys.executable, frames))
+        gst.chmod(0o755)
+
+    sends(picture[9:], empty, make_jpeg(640, 480), picture, empty)
+    assert backend.snapshot().data == picture
+    sends(picture[9:], empty, empty)
+    with pytest.raises(BackendError, match="sent no picture in 3 frames"):
+        backend.snapshot()
+
+
 def test_status(tmp_path):
     backend = make_backend(tmp_path)
     assert backend.status()["online"] is False

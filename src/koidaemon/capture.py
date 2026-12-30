@@ -20,8 +20,20 @@ from koidaemon.errors import BackendError, ConfigError
 from koidaemon.images import jpeg_size
 
 # The MS2130's first frames after it is opened can be dark or torn, so
-# this many are captured and the last kept.
+# this many are captured and the last with a picture kept.
 SNAPSHOT_FRAMES = 5
+
+JPEG_START = b"\xff\xd8"
+# A start and an end marker with nothing between them.
+JPEG_EMPTY = b"\xff\xd8\xff\xd9"
+
+
+def has_picture(frame: bytes) -> bool:
+    """False for what capture devices send besides pictures.  The MS2130's
+    first frame after it is opened is the tail of one, without its start.
+    An MS2109 that offers 60 frames a second but captures 30 sends an
+    empty JPEG in place of every other one."""
+    return frame.startswith(JPEG_START) and not frame.startswith(JPEG_EMPTY)
 
 
 class V4L2Capture:
@@ -70,7 +82,11 @@ class V4L2Capture:
                 output = result.stdout.decode("utf-8", "replace").strip()
                 raise BackendError("cannot capture %s: %s"
                                    % (self.device, output or "GStreamer wrote no frame"))
-            data = frames[-1].read_bytes()
+            pictures = filter(has_picture, (frame.read_bytes() for frame in reversed(frames)))
+            data = next(pictures, None)
+            if data is None:
+                raise BackendError("%s sent no picture in %d frames"
+                                   % (self.device, len(frames)))
         size = jpeg_size(data)
         if size is None:
             return Snapshot("jpeg", data)
