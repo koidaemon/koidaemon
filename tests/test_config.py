@@ -163,6 +163,6 @@ def test_example_configuration_is_valid(tmp_path):
     loaded = config.load(write_config(tmp_path, text))
     assert sorted(loaded.targets) == [
         "dummy-a", "jetkvm-a", "nanokvm-usb-a", "nanokvm-usb-b", "pikvm-a",
-        "pikvm-switch-a", "pikvm-switch-b", "raritan-legacy-a",
+        "pikvm-switch-a", "pikvm-switch-b", "raritan-legacy-a", "usb-gadget-a",
     ]
     assert loaded.targets["pikvm-switch-a"].resource == loaded.targets["pikvm-switch-b"].resource

@@ -30,6 +30,8 @@ LOG = logging.getLogger(__name__)
 
 GADGETS = pathlib.Path("/sys/kernel/config/usb_gadget")
 CONTROLLERS = pathlib.Path("/sys/class/udc")
+CHARACTER_DEVICES = pathlib.Path("/sys/dev/char")
+DEVICES = pathlib.Path("/dev")
 # Every gadget koid-gadget makes is called this and its target's name.
 PREFIX = "koid-"
 
@@ -41,6 +43,30 @@ ENGLISH = "0x409"
 # The functions, by their directory's name: the kernel's name for the kind
 # of function, a dot, and a name of koid's.
 STICK = "mass_storage.stick"
+KEYBOARD = "hid.keyboard"
+# The two kinds of mouse have names of their own, so that a gadget made
+# for one is not taken for the other.
+MICE = {"absolute": "hid.mouse-absolute", "relative": "hid.mouse-relative"}
+
+# HID report descriptors.  A boot keyboard: a byte of modifiers, a spare
+# one and six keys, and five lock lights from the target.
+KEYBOARD_REPORT = bytes.fromhex(
+    "05010906a101"                              # keyboard
+    "050719e029e71500250175019508" "8102"       # modifiers
+    "950175088103"                              # spare byte
+    "95057501050819012905" "9102" "95017503" "9103"     # lights
+    "95067508150025650507" "19002965" "8100"    # keys
+    "c0")
+_MOUSE_BUTTONS = "05010902a1010901a100" "0509190129051500250195057501" "8102" "950175038103"
+_MOUSE_END = "c0c0"
+# Five buttons, a position from 0 to MOUSE_MAX each way, and a wheel.
+ABSOLUTE_MOUSE_REPORT = bytes.fromhex(
+    _MOUSE_BUTTONS + "0501093009311500" "26ff7f" "75109502" "8102"
+    "09381581257f75089501" "8106" + _MOUSE_END)
+MOUSE_MAX = 0x7FFF
+# Five buttons, a move each way, and a wheel: a boot mouse with a wheel.
+RELATIVE_MOUSE_REPORT = bytes.fromhex(
+    _MOUSE_BUTTONS + "050109300931093815" "81257f75089503" "8106" + _MOUSE_END)
 
 # What each function's files are set to when it is made.
 ATTRIBUTES = {
@@ -50,6 +76,22 @@ ATTRIBUTES = {
         "lun.0/removable": "1",
         "lun.0/ro": "1",
         "lun.0/inquiry_string": "koid    USB drive",
+    },
+    # Firmware only takes a keyboard or mouse that says it is a boot one:
+    # subclass 1, with protocol 1 for a keyboard and 2 for a mouse.
+    # koid does not read the lock lights, so they need no endpoint.
+    KEYBOARD: {
+        "subclass": "1", "protocol": "1", "no_out_endpoint": "1",
+        "report_length": "8", "report_desc": KEYBOARD_REPORT,
+    },
+    # A boot mouse is a relative one.
+    MICE["absolute"]: {
+        "subclass": "0", "protocol": "0", "no_out_endpoint": "1",
+        "report_length": "6", "report_desc": ABSOLUTE_MOUSE_REPORT,
+    },
+    MICE["relative"]: {
+        "subclass": "1", "protocol": "2", "no_out_endpoint": "1",
+        "report_length": "4", "report_desc": RELATIVE_MOUSE_REPORT,
     },
 }
 # The files koid writes.
@@ -137,6 +179,15 @@ class Gadget:
         """Connect the gadget to its controller, and so to the target."""
         write(self.path / "UDC", self._controller())
 
+    def hand_over(self, uid: int) -> None:
+        """Give uid the devices reports are written to, which only exist
+        while the gadget is bound."""
+        for name in self.functions:
+            if name.startswith("hid."):
+                path = self.device(name)
+                if path.stat().st_uid != uid:
+                    os.chown(path, uid, -1)
+
     def _controller(self) -> str:
         if self.udc is not None:
             return self.udc
@@ -152,6 +203,12 @@ class Gadget:
     # ------------------------------------------------------------------
     # As anyone
     # ------------------------------------------------------------------
+
+    def device(self, name: str) -> pathlib.Path:
+        """The device, /dev/hidgN, that a keyboard's or mouse's reports
+        are written to."""
+        number = read(self.function(name) / "dev")
+        return DEVICES / os.path.basename(os.path.realpath(CHARACTER_DEVICES / number))
 
     @property
     def controller(self) -> str | None:
@@ -232,8 +289,9 @@ class Binder:
     stays bound while the target is switched off and on.
     """
 
-    def __init__(self, gadgets: list[Gadget]) -> None:
+    def __init__(self, gadgets: list[Gadget], uid: int) -> None:
         self.gadgets = gadgets
+        self.uid = uid
         self._problems: dict[str, str] = {}
 
     def step(self) -> None:
@@ -242,6 +300,9 @@ class Binder:
                 if gadget.controller is None:
                     gadget.bind()
                     LOG.info("%s: bound its USB gadget to %s", gadget.target, gadget.controller)
+                if gadget.state() is not None:
+                    # Otherwise the port is a host for now.
+                    gadget.hand_over(self.uid)
                 self._problems.pop(gadget.target, None)
             except (OSError, BackendError) as error:
                 problem = error.strerror if isinstance(error, OSError) else str(error)

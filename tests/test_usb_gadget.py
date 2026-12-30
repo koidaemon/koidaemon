@@ -9,8 +9,9 @@ import shutil
 
 import pytest
 
-from koidaemon import config
+from koidaemon import commands, config, gadget
 from koidaemon.backends.base import Settings
+from koidaemon.backends.storage import STORAGE
 from koidaemon.backends.usb_gadget import USBGadgetBackend
 from koidaemon.daemon import Daemon
 from koidaemon.errors import BackendError, ConfigError, InvalidRequest
@@ -19,9 +20,10 @@ from koidaemon.uploads import LocalImage, PushedImage, UploadError
 NOTHING = {"inserted": False, "image": None, "mode": "stick", "writable": False}
 
 
-def make_backend(tmp_path, **settings):
+def make_backend(tmp_path, wanted=STORAGE, **settings):
+    """The backend as the storage of a target, unless more is wanted."""
     values = {"image_dir": "images", **settings}
-    return USBGadgetBackend("board", Settings("board", values, tmp_path))
+    return USBGadgetBackend("board", Settings("board", values, tmp_path, wanted=wanted))
 
 
 @pytest.fixture
@@ -228,3 +230,190 @@ def test_through_the_daemon(tmp_path, configfs, image):
     status = run("status")["result"]
     assert status["online"] is True
     assert status["storage"]["online"] is False
+
+
+# ----------------------------------------------------------------------
+# Keyboard and mouse
+# ----------------------------------------------------------------------
+
+class Reports:
+    """What the target would read from its keyboard or mouse."""
+
+    def __init__(self, backend, function, size):
+        self.fd = os.open(backend.gadget.device(function), os.O_RDWR | os.O_NONBLOCK)
+        self.size = size
+
+    def read(self):
+        reports = []
+        while True:
+            try:
+                reports.append(os.read(self.fd, self.size))
+            except BlockingIOError:
+                return reports
+
+    def stop_reading(self):
+        """Leave no room for another report, as a target that is off."""
+        while True:
+            try:
+                os.write(self.fd, bytes(self.size))
+            except BlockingIOError:
+                return
+
+
+def make_whole(tmp_path, **settings):
+    backend = make_backend(tmp_path, wanted=frozenset(commands.ALL_CAPABILITIES),
+                           timeout=0.05, **settings)
+    backend.gadget.create(os.getuid())
+    backend.gadget.bind()
+    return backend
+
+
+@pytest.fixture
+def whole(tmp_path, configfs):
+    """A target whose keyboard, mouse and storage are all the gadget's."""
+    return make_whole(tmp_path)
+
+
+@pytest.fixture
+def typed(whole):
+    reports = Reports(whole, gadget.KEYBOARD, 8)
+    yield reports
+    os.close(reports.fd)
+
+
+@pytest.fixture
+def moved(whole):
+    reports = Reports(whole, gadget.MICE["absolute"], 6)
+    yield reports
+    os.close(reports.fd)
+
+
+def key(modifiers=0, *usages):
+    return bytes([modifiers, 0, *usages] + [0] * (6 - len(usages)))
+
+
+INPUT = ("hid.keyboard", "hid.mouse-absolute")
+STICK = ("mass_storage.stick",)
+
+
+@pytest.mark.parametrize("text, capabilities, functions", [
+    ('[targets.a]\nbackend = "usb-gadget"', ["keyboard", "mouse", "storage.stick"],
+     INPUT + STICK),
+    # Never a second keyboard and mouse beside another backend's.
+    ('[targets.a]\nbackend = "dummy"\n[targets.a.storage]\nbackend = "usb-gadget"',
+     ["storage.stick"], STICK),
+    # Nor an empty drive beside another backend's.
+    ('[targets.a]\nbackend = "usb-gadget"\n[targets.a.storage]\nbackend = "dummy"',
+     ["keyboard", "mouse"], INPUT),
+])
+def test_only_what_the_target_uses_is_made(tmp_path, text, capabilities, functions):
+    path = tmp_path / "koid.toml"
+    path.write_text(text)
+    [backend] = [backend for backend in config.load(path).targets["a"].backends
+                 if isinstance(backend, USBGadgetBackend)]
+    assert sorted(backend.capabilities) == capabilities
+    assert backend.gadget.functions == functions
+
+
+@pytest.mark.parametrize("text, message", [
+    # Settings that would do nothing.
+    ("[targets.a]\nbackend = 'dummy'\n[targets.a.storage]\nbackend = 'usb-gadget'\n"
+     "mouse = 'relative'\ntimeout = 5", "'a': storage: unknown settings mouse, timeout"),
+    ("[targets.a]\nbackend = 'usb-gadget'\nimage_dir = 'x'\n"
+     "[targets.a.storage]\nbackend = 'dummy'", "'a': unknown settings image_dir"),
+    # Only storage can come from another backend.
+    ("[targets.a]\nbackend = 'dummy'\n[targets.a.keyboard]\nbackend = 'usb-gadget'",
+     "unknown settings keyboard"),
+    ("[targets.a]\nbackend = 'dummy'\n[targets.a.mouse]\nbackend = 'usb-gadget'",
+     "unknown settings mouse"),
+    ("[targets.a]\nbackend = 'usb-gadget'\n[targets.a.mouse]\nbackend = 'dummy'",
+     "mouse must be text"),
+    ("[targets.a]\nbackend = 'usb-gadget'\nmouse = 'sideways'",
+     "mouse must be absolute or relative"),
+    ("[targets.a]\nbackend = 'usb-gadget'\nwidth = 0", "width and height must be positive"),
+    ("[targets.a]\nbackend = 'usb-gadget'\ntimeout = 0", "timeout must be more than 0"),
+])
+def test_mistakes(tmp_path, text, message):
+    path = tmp_path / "koid.toml"
+    path.write_text(text)
+    with pytest.raises(ConfigError, match=message):
+        config.load(path)
+
+
+def test_typing(whole, typed):
+    whole.type_text("aB")
+    assert typed.read() == [key(0, 4), key(), key(2, 5), key()]
+    assert not whole.holding
+
+
+def test_holding_and_release(whole, typed, moved):
+    whole.key_down(4)
+    whole.mouse_down("left")
+    assert whole.holding
+    whole.release()
+    assert not whole.holding
+    assert typed.read() == [key(0, 4), key()]
+    assert [report[0] for report in moved.read()] == [1, 0]
+
+
+def test_absolute_mouse(whole, moved):
+    whole.mouse_click("back", 1, 1919, 0)
+    corner = b"\xff\x7f\x00\x00"
+    assert moved.read() == [b"\x00" + corner + b"\x00", b"\x08" + corner + b"\x00",
+                            b"\x00" + corner + b"\x00"]
+    whole.mouse_scroll(-2)
+    assert moved.read() == [b"\x00" + corner + b"\xfe"]
+
+
+def test_positions_are_in_the_configured_size(tmp_path, configfs):
+    backend = make_whole(tmp_path, width=1280, height=720)
+    assert backend.describe()["width"] == 1280
+    moved = Reports(backend, gadget.MICE["absolute"], 6)
+    backend.mouse_move(1279, 719)
+    assert moved.read() == [b"\x00\xff\x7f\xff\x7f\x00"]
+    os.close(moved.fd)
+
+
+def test_relative_mouse(tmp_path, configfs):
+    backend = make_whole(tmp_path, mouse="relative")
+    moved = Reports(backend, gadget.MICE["relative"], 4)
+    backend.mouse_down("right")
+    backend.mouse_move(20, 1)
+    assert moved.read() == [b"\x02\x00\x00\x00", b"\x02\x10\x01\x00", b"\x02\x04\x00\x00"]
+    assert backend.describe()["mouse"] == "relative"
+    os.close(moved.fd)
+
+
+def test_a_target_that_is_not_listening(whole, typed, moved):
+    typed.stop_reading()
+    with pytest.raises(BackendError, match="is it off, asleep or still starting"):
+        whole.key_down(4)
+    # It cannot think the key is down.
+    assert not whole.holding
+
+
+def test_release_after_the_target_was_switched_off(whole, typed, moved, image, monkeypatch):
+    whole.key_down(4)
+    whole.mouse_down("left")
+    whole.storage_insert(image, "stick", False)
+    typed.stop_reading()
+    moved.stop_reading()
+    # However patient it is with other commands.
+    whole.timeout = whole._patience = 60
+    monkeypatch.setattr("koidaemon.backends.usb_gadget.RELEASE_TIMEOUT", 0.05)
+    whole.release()
+    assert whole._patience == 60
+    assert not whole.holding
+    assert whole.storage_status() == NOTHING
+
+
+def test_keys_before_the_gadget_is_connected(configfs, whole):
+    configfs.write(whole.gadget.path / "UDC", "")
+    with pytest.raises(BackendError, match="is not connected: is the target off"):
+        whole.type_text("a")
+
+
+def test_keys_while_the_port_is_a_host(configfs, whole):
+    shutil.rmtree(configfs.controllers / whole.gadget.controller)
+    with pytest.raises(BackendError, match="is not connected"):
+        whole.type_text("a")

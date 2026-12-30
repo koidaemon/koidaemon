@@ -22,7 +22,11 @@ class FakeConfigfs:
     def __init__(self, directory: pathlib.Path) -> None:
         self.gadgets = directory / "usb_gadget"
         self.controllers = directory / "udc"
+        self.numbers = directory / "char"
+        self.devices = directory / "dev"
         self.gadgets.mkdir(parents=True)
+        self.numbers.mkdir()
+        self.devices.mkdir()
         self.add_controller(UDC)
         # Every write, as (path within the gadget, value).
         self.writes: list[tuple[str, bytes]] = []
@@ -90,6 +94,8 @@ class FakeConfigfs:
         """Have koidaemon.gadget use this instead of the machine's own."""
         monkeypatch.setattr(gadget, "GADGETS", self.gadgets)
         monkeypatch.setattr(gadget, "CONTROLLERS", self.controllers)
+        monkeypatch.setattr(gadget, "CHARACTER_DEVICES", self.numbers)
+        monkeypatch.setattr(gadget, "DEVICES", self.devices)
         for name in ("write", "read", "remove_directory"):
             monkeypatch.setattr(gadget, name, getattr(self, name))
         mkdir = os.mkdir
@@ -110,3 +116,9 @@ class FakeConfigfs:
             mkdir(path / "lun.0")
             for name, value in (("file", ""), ("ro", "0"), ("forced_eject", "")):
                 (path / "lun.0" / name).write_text(value + "\n")
+        elif path.parent.name == "functions" and path.name.startswith("hid."):
+            # A pipe takes writes as the device does, and can be read back.
+            minor = len(list(self.devices.iterdir()))
+            os.mkfifo(self.devices / ("hidg%d" % minor))
+            (self.numbers / ("240:%d" % minor)).symlink_to("../hidg/hidg%d" % minor)
+            (path / "dev").write_text("240:%d\n" % minor)

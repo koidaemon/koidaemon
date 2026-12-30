@@ -22,6 +22,11 @@ Take each value with `get_str`, `get_int`, `get_float`, `get_bool` or
 `get_path` (relative to the configuration file), then call `finish()`,
 which reports anything nobody asked for as a mistake.
 
+A target with a [`storage` table](storage.md) uses one backend for its
+storage and another for the rest. `settings.wanted` has the capabilities it
+uses this one for, which only matters to a backend that would otherwise
+show the target something it does not need.
+
 Passwords and tokens are only read from files: `get_password()` reads
 `password_file`, and `get_password("token_file", None)` an optional one.
 

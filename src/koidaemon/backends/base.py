@@ -26,6 +26,7 @@ from __future__ import annotations
 import pathlib
 from dataclasses import dataclass
 
+from koidaemon import commands
 from koidaemon.errors import ConfigError, Unsupported
 from koidaemon.uploads import DiskImage
 
@@ -51,8 +52,13 @@ class Settings:
     """
 
     def __init__(self, target: str, values: dict, config_dir: pathlib.Path,
-                 where: str | None = None) -> None:
+                 where: str | None = None,
+                 wanted: frozenset = frozenset(commands.ALL_CAPABILITIES)) -> None:
         self.target = target
+        # The capabilities the target uses the backend for, if it has them:
+        # another backend may supply the target's storage, or this one
+        # nothing else.  Most backends need not care.
+        self.wanted = wanted
         # How errors name where the settings came from.
         self.where = where or "target %r" % target
         self._values = dict(values)

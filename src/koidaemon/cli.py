@@ -345,10 +345,11 @@ def koid_gadget_main(argv: list[str] | None = None) -> int:
             gadget.remove_all()
             return 0
         gadgets = _gadgets(config.load(args.config))
+        uid = pwd.getpwnam(args.user).pw_uid
         if args.action == "up":
-            gadget.create_all(gadgets, pwd.getpwnam(args.user).pw_uid)
+            gadget.create_all(gadgets, uid)
         elif gadgets:
-            gadget.Binder(gadgets).run()
+            gadget.Binder(gadgets, uid).run()
     except KeyError:
         print("koid-gadget: there is no user %s" % args.user, file=sys.stderr)
         return EXIT_FAILED

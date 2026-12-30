@@ -2,42 +2,72 @@
 
 For a USB port of the machine running koid that can be a USB *device*, such
 as the USB-C port of many Arm boards. With a cable from that port to the
-target, Linux makes koid's machine look like a USB drive to the target. It
-can be the [storage](storage.md) of a target with any other backend, if
-that has no USB storage or instead of its own.
+target, Linux makes koid's machine look like a USB keyboard, mouse and
+drive to the target. It can also be just the [storage](storage.md) of a
+target with any other backend, if that has no USB storage or instead of
+its own.
 
 | | |
 |---|---|
-| Keyboard, mouse | no |
-| Snapshot | no |
+| Keyboard | yes, at most 6 keys besides the modifiers held at once |
+| Media keys | no |
+| Mouse | yes: absolute pixels, or relative moves |
+| Mouse buttons | left, right, middle, back and forward |
+| Snapshot | no: a screen cannot be read over USB |
 | USB storage | as a stick, read-only or writable; no CD drive, see [below](#why-there-is-no-cd-drive) |
 
 Tested so far:
 
 - from one Radxa Dragon Q8B (Linux 7.3) to another, over the first one's
-  USB-C port: booting a 2.6 GiB Debian live image from the target's UEFI
-  firmware, writing to a pushed image, ejecting and swapping images, which
-  Linux 7.4 on the target noticed by itself within a second or two, power
-  cycles of the target, restarting koid with an image inserted, and
-  `release` after switching the target off with an image inserted;
+  USB-C port:
+  - in the target's UEFI firmware and in GRUB: booting a 2.6 GiB Debian
+    live image from the drive, menu keys, and typing a kernel command
+    line. The firmware takes about 100 ms for each report, so a tenth to a
+    fifth of a second a character;
+  - in the live system, with Linux 7.4: typing (83 characters in half a
+    second), combinations, held keys, the absolute and the relative mouse
+    with the left, back and forward buttons and the wheel, writing to a
+    pushed image, and ejecting and swapping images, which the target
+    noticed by itself within a second or two;
+  - switching an `otg` port to host and back;
+  - power cycles of the target, restarting koid with an image inserted, and
+    `release` after switching the target off with a key and a button held
+    and an image inserted;
 - with a Linux 7.3 target in a virtual machine, where the kernel's
-  `dummy_hcd` stands in for the cable: every storage command.
+  `dummy_hcd` stands in for the cable: every command, in both mouse modes.
 
 ## Configuration
+
+As the keyboard, mouse and USB drive of a target:
+
+```toml
+[targets.board-a]
+backend = "usb-gadget"
+udc = "a600000.usb"                        # optional; the USB device controller
+image_dir = "/var/lib/koidaemon/images"    # optional; for copies of images
+timeout = 5                                # optional; seconds the target may take to read a key
+width = 1920                               # optional; the size mouse positions are in
+height = 1080                              # optional
+mouse = "absolute"                         # optional; or "relative"
+mouse_step = 16                            # optional; pixels per relative report, 1 to 127
+```
 
 As the USB drive of a target with another backend, here `nanokvm-usb`:
 
 ```toml
-[targets.board-a]
+[targets.board-b]
 backend = "nanokvm-usb"
 serial = "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5C82073351-if00"
 video = "/dev/v4l/by-id/usb-MACROSILICON_USB3_Video_87538134-video-index0"
 
-[targets.board-a.storage]
-backend = "usb-gadget"
-udc = "a600000.usb"                        # optional; the USB device controller
-image_dir = "/var/lib/koidaemon/images"    # optional; for copies of images
+[targets.board-b.storage]
+backend = "usb-gadget"                     # also takes udc and image_dir
 ```
+
+The target only sees the devices koid uses. The second one sees a drive, but
+no keyboard or mouse besides those of its own backend. A target like the
+first with a `storage` table for another backend sees a keyboard and mouse,
+but no drive.
 
 `udc` is only needed if the machine has several USB device controllers;
 `ls /sys/class/udc` lists them. Each serves one target, and a target has one
@@ -50,15 +80,15 @@ The machine needs:
 - a port that is a USB device, not a host: `/sys/class/udc` must not be
   empty. A port that can be either may be set to host, see
   [below](#if-sysclassudc-is-empty);
-- a kernel with configfs gadgets and the mass storage function
-  (`CONFIG_USB_CONFIGFS_MASS_STORAGE`), Linux 6.0 or later for
-  `forced_eject`;
+- a kernel with configfs gadgets and the mass storage and HID functions
+  (`CONFIG_USB_CONFIGFS_MASS_STORAGE`, `CONFIG_USB_CONFIGFS_F_HID`), Linux
+  6.0 or later for `forced_eject`;
 - a cable to a USB host port of the target. Take care with cables that
   connect two ports that both supply power: a USB-A to USB-A cable does.
 
 Only root can make a USB gadget, so a command of its own does that from
-the same `koid.toml`, and gives the few files koid writes to the user
-koid runs as. koid stays without privileges.
+the same `koid.toml`, and gives the few files and devices koid writes to
+the user koid runs as. koid stays without privileges.
 
 | Command | Does |
 |---|---|
@@ -68,8 +98,8 @@ koid runs as. koid stays without privileges.
 
 [examples/koid-gadget.service](../examples/koid-gadget.service) runs them
 under systemd. `--user` names koid's user, if it is not `koid`. Restart the
-service after changing which targets use the backend; this ejects
-what is inserted. Restarting koid does not.
+service after changing which targets use the backend, what for, or their
+`mouse`; this ejects what is inserted. Restarting koid does not.
 
 `run` keeps trying because some controllers cannot be started while the
 target is off, and so gives the target its USB device within about a second
@@ -101,6 +131,34 @@ USB devices cannot be plugged into the port while it is a device itself.
 
 On a Radxa Dragon Q8B it is the `usb@a600000` controller that has to be
 changed. Both ways work there, and with `otg` the port starts as a device.
+
+## Keyboard and mouse
+
+koid writes the reports of a USB keyboard and mouse to `/dev/hidgN`. The
+kernel holds one until the target asks for it, and koid waits for that
+before sending the next, so nothing is lost on a target that is slow to
+read its keyboard. The target sets the pace.
+
+A target that reads nothing for `timeout` seconds is off, asleep or still
+starting: the command fails, and koid takes nothing to be held any more.
+`release` waits at most a second for the keyboard and another for the
+mouse, and does not fail then. The kernel drops the report that was never
+read when the target finds the keyboard again. If the target was only
+asleep, it may still read it on waking and take a key to be held until the
+next keyboard command.
+
+Mouse positions are pixels of a screen of `width` x `height`, as there is no
+snapshot to take the size from. The absolute mouse sends a position as a
+fraction of the screen, so (960, 540) is the middle of a target at any
+resolution. For the relative mouse, set them to the target's resolution.
+
+The keyboard says it is a boot keyboard, which firmware needs. Most firmware
+that takes a mouse only takes a relative one, for which set
+`mouse = "relative"`; see
+[Relative mouse](nanokvm-usb.md#relative-mouse) for what to expect of it.
+
+Media keys would need another device on the target's USB, and are left out
+for now.
 
 ## How images are presented
 
@@ -140,8 +198,8 @@ the target has found the device, but do not take it to mean that the
 target is on: some controllers still say `configured` after the target has
 lost power.
 
-If koid-gadget has not been run, `status` and the storage commands fail
-and say so.
+If koid-gadget has not been run, every command but `release` fails and says
+so.
 
 ## Why there is no CD drive
 

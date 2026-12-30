@@ -8,6 +8,7 @@ import errno
 import getpass
 import logging
 import os
+import shutil
 
 import pytest
 
@@ -114,7 +115,7 @@ def test_binding_is_tried_until_it_works(configfs, caplog):
     caplog.set_level(logging.INFO)
     board = gadget.Gadget("board", ())
     board.create(os.getuid())
-    binder = gadget.Binder([board])
+    binder = gadget.Binder([board], os.getuid())
     configfs.bind_error = errno.ETIMEDOUT
     binder.step()
     binder.step()
@@ -130,6 +131,31 @@ def test_binding_is_tried_until_it_works(configfs, caplog):
     configfs.write(board.path / "UDC", "")
     binder.step()
     assert board.controller == UDC
+
+
+def test_the_devices_are_handed_over(configfs, monkeypatch):
+    owners = []
+    monkeypatch.setattr(gadget.os, "chown", lambda *args: owners.append(args))
+    board = gadget.Gadget("board", (gadget.STICK, gadget.KEYBOARD))
+    board.create(os.getuid())
+    path = board.function(gadget.KEYBOARD)
+    assert (path / "report_desc").read_bytes() == gadget.KEYBOARD_REPORT
+    owners.clear()
+    gadget.Binder([board], os.getuid()).step()
+    assert owners == []
+    gadget.Binder([board], 12345).step()
+    assert owners == [(configfs.devices / "hidg0", 12345, -1)]
+
+
+def test_no_devices_to_hand_over_while_the_port_is_a_host(configfs, caplog):
+    board = gadget.Gadget("board", (gadget.KEYBOARD,))
+    board.create(os.getuid())
+    board.bind()
+    # Its controller and devices go, but it stays bound.
+    (configfs.devices / "hidg0").unlink()
+    shutil.rmtree(configfs.controllers / UDC)
+    gadget.Binder([board], os.getuid()).step()
+    assert not caplog.records
 
 
 def test_a_gadget_that_is_not_there(configfs):

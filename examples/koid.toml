@@ -37,6 +37,13 @@ video = "/dev/v4l/by-id/usb-MACROSILICON_USB3_Video_YYYYYYYY-video-index0"
 
 [targets.nanokvm-usb-b.storage]
 backend = "usb-gadget"
+udc = "a600000.usb"
+
+# A board with no KVM: another USB device port of this machine is its
+# keyboard, mouse and USB drive.
+[targets.usb-gadget-a]
+backend = "usb-gadget"
+udc = "a800000.usb"
 
 # A board behind a PiKVM.
 [targets.pikvm-a]

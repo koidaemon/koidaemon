@@ -40,8 +40,9 @@ from dataclasses import dataclass, field
 
 from koidaemon.backends import backend_class
 from koidaemon.backends.base import Backend, Settings
-from koidaemon.backends.storage import SeparateStorage
+from koidaemon.backends.storage import STORAGE, SeparateStorage
 from koidaemon.backends.usb_gadget import USBGadgetBackend
+from koidaemon.commands import ALL_CAPABILITIES
 from koidaemon.daemon import DEFAULT_HOLD_TIMEOUT, DEFAULT_QUEUE_TIMEOUT
 from koidaemon.errors import ConfigError
 
@@ -135,11 +136,13 @@ def _target(name: str, table: dict, config_dir: pathlib.Path) -> Backend:
 
     values = dict(table)
     storage = values.pop("storage") if isinstance(values.get("storage"), dict) else None
-    main = _backend(Settings(name, values, config_dir))
     if storage is None:
-        return main
+        return _backend(Settings(name, values, config_dir))
+    main = _backend(Settings(name, values, config_dir,
+                             wanted=frozenset(ALL_CAPABILITIES) - STORAGE))
     return SeparateStorage(name, main, _backend(
-        Settings(name, storage, config_dir, where="target %r: storage" % name)))
+        Settings(name, storage, config_dir, where="target %r: storage" % name,
+                 wanted=STORAGE)))
 
 
 def _backend(settings: Settings) -> Backend:
