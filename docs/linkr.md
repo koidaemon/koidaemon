@@ -20,7 +20,7 @@ buttons and the size of a wheel step below were found by trying them.
 | Media keys | `AudioVolumeUp`, `AudioVolumeDown`, `AudioVolumeMute` and `Power` only |
 | Mouse | yes, absolute pixels, or relative moves for targets that ignore an absolute mouse; left, right, middle, back and forward buttons |
 | Snapshot | yes; the Linkr sends JPEG, which koid turns into PNG unless asked not to |
-| USB storage | yes, as a USB stick the target can write to, with the Linkr's password |
+| USB storage | yes, with the Linkr's password: as a USB stick the target can write to or, from firmware 1.8.0, a read-only CD |
 
 ## Configuration
 
@@ -99,8 +99,9 @@ or use `mouse = "relative"`.
 
 There is no `kvm.reset`: neither API can reset the Linkr's USB device.
 The only reset the web interface makes, `POST /api/device/reset`, is a
-factory reset. Mounting or unmounting an image re-plugs the device, but
-that would also take away a disk the target may be running from.
+factory reset. Before firmware 1.8.0, mounting or unmounting an image
+re-plugs the device, but that would also take away a disk the target may
+be running from.
 
 ## Relative mouse
 
@@ -191,6 +192,10 @@ needs: with `--cdrom`, `disk.img` is stored as `...-disk.img.iso`, and
 without it `installer.iso` as `...-installer.iso.img`. Earlier firmware
 presents everything as a disk, so there koid refuses `--cdrom`.
 
+Though it has two drives, the Linkr presents only one image at a time,
+and the old one has to come out before another goes in. koid does that
+itself on an insert.
+
 A Linux target locks a CD drive as soon as it sees a disc in it, even
 when nothing uses it. The Linkr cannot take the disc out of a locked
 drive, not from its own web interface either, so `storage.eject`,
@@ -248,11 +253,12 @@ Media". It did not list Debian's arm64 live ISO, a hybrid ISO, presented
 the same way.
 
 Before firmware 1.8.0, mounting and unmounting re-plug the Linkr's whole
-USB device, keyboard and mouse included, so the target sees them disconnect for a couple of
-seconds, and anything held with `keyboard.down` or `mouse.down` is let
-go; koid then counts them as released. Firmware 1.8.0 leaves the USB
-device plugged in, and what is held stays held. koid does not mount again an image
-that is already mounted.
+USB device, keyboard and mouse included, so the target sees them
+disconnect for a couple of seconds, and anything held with
+`keyboard.down` or `mouse.down` is let go; koid then counts them as
+released. Firmware 1.8.0 leaves the USB device plugged in, so koid
+counts them as still held. koid does not mount again an image that is
+already mounted.
 
 ## The Linkr's private API
 
@@ -296,9 +302,10 @@ its page says media are never forcibly removed. It also refuses about
 one mount, unmount or delete in twelve with "another USB operation is in
 progress", and takes it a second or so later; koid asks again for up to
 30 seconds. Deleting an `.incomplete` file needs the MD5 the list gives
-for it: without, the Linkr answers success and deletes nothing. Each of these answers `{"code": 0,
-"data": {}}` on success. The list's `md5` is empty even for an image
-uploaded with one, so it cannot say whether an image is already there.
+for it: without, the Linkr answers success and deletes nothing. Each of
+these answers `{"code": 0, "data": {}}` on success. The list's `md5` is
+empty even for an image uploaded with one, so it cannot say whether an
+image is already there.
 
 **The Linkr itself.** With the same login, `GET /api/device/info` answers
 the model, serial number (`sn`) and MAC addresses, and `GET
@@ -328,9 +335,10 @@ explain the lost keys. koid leaves these settings alone.
 - With firmware 1.8.0 the target always sees both drives, empty when
   nothing is mounted: a CD drive (`/dev/sr0` on Linux), and a disk that
   it can write to.
-- Before firmware 1.8.0, mounting and unmounting re-plug the whole gadget, keyboard and mouse
-  included: the target sees the Linkr disconnect and come back about two
-  seconds later, so anything held down is released.
+- Before firmware 1.8.0, mounting and unmounting re-plug the whole
+  gadget, keyboard and mouse included: the target sees the Linkr
+  disconnect and come back about two seconds later, so anything held
+  down is released.
 - A mount usually reached the target within a few seconds, and the
   mount request itself took about four. Once, a mount sent less than a
   second after an unmount took about 90 seconds to show up on the
@@ -362,16 +370,16 @@ Every answer has `Message` (field 4) `success` when it worked.
 An answer with `MessageCode` 1 and `Message` `no_space` means the Linkr
 is full; `MessageCode` 403 means the token has expired.
 
-Once a minute the Linkr sends a `Ping` (type 0, field 5, holding the text
-`ping` in its field 1), whether or not an upload is going on. If it has
-no answer by the next one it closes the connection, without a close
+Once a minute the Linkr sends a `Ping` (type 0, field 5, holding the
+text `ping` in its field 1), whether or not an upload is going on. If it
+has no answer by the next one it closes the connection, without a close
 frame, so uploads used to break off after about 100 seconds. The answer
 is a `pong` (type 888) with the JWT in `Token` and the ping's text in
 field 1 of field 6. A 1.8.0 Linkr refuses one without the JWT, with
-`MessageCode` 403, `Message` `no permission` and no `MessageType`, and it
-does not count; it takes one with the JWT without a word. koid answers
-each ping as it comes, whatever the upload is waiting for. The web page also sends a `Ping` of its own every minute;
-koid does not.
+`MessageCode` 403, `Message` `no permission` and no `MessageType`, and
+it does not count; it takes one with the JWT without a word. koid
+answers each ping as it comes, whatever the upload is waiting for. The
+web page also sends a `Ping` of its own every minute; koid does not.
 
 ## Tested on hardware
 
