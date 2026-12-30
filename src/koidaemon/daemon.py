@@ -31,6 +31,11 @@ sends the reply.
 A request with "progress": true also hears how an upload to the KVM is
 going, as {"ok": true, "progress": {"done": BYTES, "total": BYTES}} lines
 before the reply.
+
+video.view hands the connection over to the target's video: for each
+frame koid sends {"ok": true, "frame": SIZE} and then SIZE bytes of
+JPEG.  The client stops watching by hanging up; if the video ends
+first, the reply follows the last frame.
 """
 
 from __future__ import annotations
@@ -47,9 +52,10 @@ import threading
 import time
 from contextlib import contextmanager
 
-from koidaemon import __version__, commands, images
+from koidaemon import __version__, commands, images, mjpeg
 from koidaemon.backends.base import Backend
-from koidaemon.errors import Busy, InvalidRequest, KoiError, UnknownTarget, Unsupported
+from koidaemon.errors import (BackendError, Busy, InvalidRequest, KoiError, UnknownTarget,
+                              Unsupported)
 from koidaemon.uploads import MEGABYTE, LocalImage, PushedImage, SendImage
 
 LOG = logging.getLogger(__name__)
@@ -61,6 +67,10 @@ MAX_REQUEST = 64 * 1024
 # How long a client sending an image may go quiet before koid gives up on
 # it.  The KVM stays locked while an image arrives.
 UPLOAD_IDLE_TIMEOUT = 60.0
+
+# How long a client watching the video may stop reading before koid drops
+# it: the capture runs for as long as anyone watches.
+VIEWER_TIMEOUT = 30.0
 
 # How long a command waits for its KVM device, and how long a target may
 # hold the device while another is waiting.
@@ -213,7 +223,8 @@ class Daemon:
         receive(size) is how a pushed image's contents are asked for: it
         returns the stream they arrive on.  Without it, a request that
         needs them is answered {"ok": true, "send": SIZE}, for the client
-        to send them in a request of their own.
+        to send them in a request of their own.  On the socket it also
+        sends video.view's frames; elsewhere video.view is refused.
         """
         try:
             result = self._run(request, receive or _ask_for_another_request)
@@ -253,6 +264,14 @@ class Daemon:
             raise Unsupported("%s (%s) has no %s mouse button"
                               % (target, backend.name, args["button"]))
 
+        if name == "video.view":
+            # Not in the device's queue, which would hold every other
+            # command back for as long as anyone watched.
+            if commands.VIDEO_VIEW not in self._capabilities(backend):
+                raise Unsupported("%s (%s) cannot do %s: other targets share its KVM"
+                                  % (target, backend.name, name))
+            return self._watch(target, backend, receive, args["fps"])
+
         LOG.info("%s: %s", target, name)
         device = self._devices[backend.resource]
         if name == "release" and not backend.holding:
@@ -267,22 +286,68 @@ class Daemon:
             result["kvm"] = device.state()
         return result
 
+    def _watch(self, target: str, backend: Backend, receive, fps: int | None) -> dict:
+        """Send a target's video to a socket client, frame by frame, at
+        most fps a second, until it hangs up or the video ends."""
+        send_frame = getattr(receive, "send_frame", None)
+        if send_frame is None:
+            raise InvalidRequest("video.view works only on koid's socket")
+        source = backend.view_open(fps)
+        LOG.info("%s: watching over the socket%s (%d watching)", target,
+                 "" if fps is None else " at up to %d fps" % fps, source.viewers)
+        started = time.monotonic()
+        problem = None
+        try:
+            # frames() gives the newest frame each time, so a client that
+            # reads slowly misses frames rather than falling behind.
+            for frame in source.frames(mjpeg.FRAME_TIMEOUT, fps):
+                send_frame(frame)
+            if source.running:
+                how = "no frame for %g seconds" % mjpeg.FRAME_TIMEOUT
+                problem = ("no video frame from %s for %g seconds"
+                           % (target, mjpeg.FRAME_TIMEOUT))
+            else:
+                how = "the video ended"
+                problem = "the video of %s ended" % target
+        except TimeoutError:
+            how = "dropped: it read nothing for %g seconds" % VIEWER_TIMEOUT
+        except OSError:
+            how = "it went away"
+        finally:
+            source.release()
+        LOG.info("%s: stopped watching over the socket after %s: %s", target,
+                 duration(time.monotonic() - started), how)
+        if problem is None:
+            receive.gone = True
+            return {}
+        raise BackendError(problem)
+
     def _sharing(self, backend: Backend) -> list[str]:
         """The targets on backend's KVM device."""
         return [name for name, other in self.targets.items()
                 if other.resource == backend.resource]
 
+    def _capabilities(self, backend: Backend) -> frozenset:
+        """What a target can do: what its backend can, but for watching
+        the video of a KVM that other targets share.  Watching neither
+        selects the target nor holds the KVM, so a viewer would be shown
+        whichever target the KVM serves at the time."""
+        if len(self._sharing(backend)) > 1:
+            return backend.capabilities - {commands.VIDEO_VIEW}
+        return backend.capabilities
+
     def _list_targets(self) -> dict:
         targets = {}
         for name, backend in sorted(self.targets.items()):
             targets[name] = backend.describe()
+            targets[name]["capabilities"] = sorted(self._capabilities(backend))
         return {"targets": targets}
 
     def _dispatch(self, backend: Backend, name: str, args: dict, receive=None) -> dict:
         """Call the backend method for a validated command."""
         if name == "status":
             status = backend.status()
-            status["capabilities"] = sorted(backend.capabilities)
+            status["capabilities"] = sorted(self._capabilities(backend))
             if commands.MOUSE in backend.capabilities:
                 status["mouse_buttons"] = list(backend.mouse_buttons)
             return status
@@ -413,13 +478,17 @@ class Daemon:
                 channel.wants_progress = isinstance(request, dict) and \
                     request.get("progress") is True
                 reply = self.handle(request, channel)
+            if channel.gone:
+                # A client watching the video has hung up.
+                return
             if connection is not None:
                 connection.settimeout(None)
             try:
                 wfile.write(json.dumps(reply).encode() + b"\n")
                 wfile.flush()
             except OSError:
-                # The command has run all the same.
+                # The command has run all the same.  Or it was a viewer that
+                # gave up waiting for the first frame.
                 LOG.info("the client went away before it got a reply")
                 return
             if channel.lost:
@@ -429,7 +498,8 @@ class Daemon:
 
 
 class _SocketChannel:
-    """Asks a socket client for a pushed image, on the same connection."""
+    """Asks a socket client for a pushed image, and sends it the video's
+    frames, on the same connection."""
 
     def __init__(self, rfile, wfile, connection) -> None:
         self._rfile = rfile
@@ -437,6 +507,8 @@ class _SocketChannel:
         self._connection = connection
         self.lost = False
         self.wants_progress = False
+        # The client hung up while watching: there is no one to reply to.
+        self.gone = False
 
     def __call__(self, size: int):
         self._wfile.write(json.dumps({"ok": True, "send": size}).encode() + b"\n")
@@ -456,6 +528,13 @@ class _SocketChannel:
                 # KVM, which would take the error for one of its own: let
                 # it finish.
                 self.wants_progress = False
+
+    def send_frame(self, frame: bytes) -> None:
+        if self._connection is not None:
+            self._connection.settimeout(VIEWER_TIMEOUT)
+        self._wfile.write(json.dumps({"ok": True, "frame": len(frame)}).encode() + b"\n")
+        self._wfile.write(frame)
+        self._wfile.flush()
 
 
 class _Progress:
@@ -478,6 +557,17 @@ class _Progress:
         self._percent = percent
         if self._send is not None:
             self._send(done, total)
+
+
+def duration(seconds: float) -> str:
+    """Like 1h02m03s, 2m03s or 3s."""
+    minutes, seconds = divmod(int(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return "%dh%02dm%02ds" % (hours, minutes, seconds)
+    if minutes:
+        return "%dm%02ds" % (minutes, seconds)
+    return "%ds" % seconds
 
 
 def _connection_lost(receive) -> None:
