@@ -182,6 +182,13 @@ class Client:
         """koid's version.  An older koid fails it as invalid."""
         return self.call("info")
 
+    def keyboard_state(self, target: str) -> dict:
+        """Whether the target has found the KVM's keyboard and mouse, and
+        its lock lights: {"usb_connected": ..., "num_lock": ...,
+        "caps_lock": ..., "scroll_lock": ...}, all true or false.  Cheap
+        enough to ask every few seconds, unlike status."""
+        return self.call("keyboard.state", target)
+
     def snapshot(self, target: str, format: str = "png") -> Snapshot:
         """A picture of the screen: png, jpeg, or native for whatever the
         KVM sends."""
