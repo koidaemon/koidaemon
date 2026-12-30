@@ -28,6 +28,27 @@ backend = "nanokvm-usb"
 serial = "/dev/serial/by-id/usb-1a86_USB_Single_Serial_XXXXXXXXXX-if00"
 video = "/dev/v4l/by-id/usb-MACROSILICON_USB3_Video_XXXXXXXX-video-index0"
 
+# The same, with a USB drive from a USB device port of this machine, which
+# can be added to a target of any backend.
+[targets.nanokvm-usb-b]
+backend = "nanokvm-usb"
+serial = "/dev/serial/by-id/usb-1a86_USB_Single_Serial_YYYYYYYYYY-if00"
+video = "/dev/v4l/by-id/usb-MACROSILICON_USB3_Video_YYYYYYYY-video-index0"
+
+[targets.nanokvm-usb-b.storage]
+backend = "usb-gadget"
+udc = "a600000.usb"
+
+# A board with no KVM: another USB device port of this machine is its
+# keyboard, mouse and USB drive, and a USB HDMI grabber its screen.
+[targets.usb-gadget-a]
+backend = "usb-gadget"
+udc = "a800000.usb"
+
+[targets.usb-gadget-a.video]
+backend = "v4l2"
+device = "/dev/v4l/by-id/usb-MACROSILICON_USB3_Video_ZZZZZZZZ-video-index0"
+
 # A board behind a PiKVM.
 [targets.pikvm-a]
 backend = "pikvm"

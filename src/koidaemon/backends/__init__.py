@@ -20,6 +20,8 @@ BACKENDS = {
     "nanokvm-usb": "koidaemon.backends.nanokvm_usb:NanoKVMUSBBackend",
     "pikvm": "koidaemon.backends.pikvm:PiKVMBackend",
     "raritan-legacy": "koidaemon.backends.raritan_legacy:RaritanLegacyBackend",
+    "usb-gadget": "koidaemon.backends.usb_gadget:USBGadgetBackend",
+    "v4l2": "koidaemon.backends.v4l2:V4L2Backend",
 }
 
 

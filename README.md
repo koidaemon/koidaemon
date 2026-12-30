@@ -9,6 +9,9 @@ that needs to type into a machine it cannot otherwise reach.
   passwords, and runs commands one at a time per device.
 - **`koictl`** is the command line client; `koidaemon.client` is the same
   for Python.
+- **`koid-gadget`** sets up koid's machine as a USB keyboard, mouse and drive,
+  as root, for the [`usb-gadget`](docs/usb-gadget.md) backend. Nothing else
+  needs it.
 
 The name is short for **K**VM **o**ver **I**P, and is said *koi*, like
 the fish. Despite the name, KVMs reached in other ways, such as over USB
@@ -23,6 +26,8 @@ or a serial line, are meant to be supported too.
 | [`nanokvm-usb`](docs/nanokvm-usb.md) | Sipeed NanoKVM-USB, plugged into koid's machine | yes | yes | JPEG | no | no |
 | [`pikvm`](docs/pikvm.md) | PiKVM, and devices running its kvmd | yes | yes | JPEG | yes | yes |
 | [`raritan-legacy`](docs/raritan-legacy.md) | first-generation Raritan Dominion KX | yes | yes | PNG | no | no |
+| [`usb-gadget`](docs/usb-gadget.md) | a USB port of koid's machine that can be a USB device | yes | yes | no | yes | no |
+| [`v4l2`](docs/v4l2.md) | a video capture device plugged into koid's machine, such as a USB HDMI grabber | no | no | JPEG | no | no |
 
 What has been tested on real hardware so far:
 
@@ -94,6 +99,10 @@ Passwords are only ever read from files, never written in the
 configuration. Relative paths are relative to the configuration file. Each
 backend's settings are described in its page under [docs](docs/), and
 [examples/koid.toml](examples/koid.toml) is a starting point.
+
+A target's USB storage can come from another backend than the rest, for
+example to give a USB drive to a target whose KVM has none; see
+[docs/storage.md](docs/storage.md).
 
 `koid --check` reads the configuration and lists the targets without
 starting.

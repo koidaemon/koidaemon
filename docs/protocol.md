@@ -106,6 +106,10 @@ No target and no arguments. Returns the targets koid knows:
 {"targets": {"board-a": {"backend": "raritan-legacy", "capabilities": ["keyboard", "mouse", "snapshot"], "host": "192.0.2.10", "port": 1}}}
 ```
 
+A target with [storage from another backend](storage.md) has the same for
+that under `storage`, and one with [its picture from another](v4l2.md) under
+`video`.
+
 ### info
 
 No target and no arguments. Returns koid's version, as `koid --version`
@@ -129,7 +133,9 @@ it, its capabilities and, with `mouse`, the mouse buttons it has:
 `video` is null when there is no signal or the KVM cannot tell without
 connecting. Backends may add fields of their own (raritan-legacy adds
 `port_name`; pikvm adds `hid`, and on a switch `port`, and `active` for
-whether the switch is on it, giving no video when not).
+whether the switch is on it, giving no video when not). A target with
+[storage from another backend](storage.md) has that backend's status under
+`storage`, and one with [its picture from another](v4l2.md) under `capture`.
 
 For a target that shares its KVM, `kvm` says who holds it, for how many
 seconds, and how many commands are waiting:

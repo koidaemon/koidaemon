@@ -22,6 +22,13 @@ Take each value with `get_str`, `get_int`, `get_float`, `get_bool` or
 `get_path` (relative to the configuration file), then call `finish()`,
 which reports anything nobody asked for as a mistake.
 
+A target with a [`storage`](storage.md) or [`video`](v4l2.md) table uses
+another backend for that than for the rest. `settings.wanted` has the
+capabilities it uses this one for, which only matters to a backend that
+would otherwise show the target something it does not need. A backend with
+a mouse but no picture takes the size of the screen from
+`settings.picture_size`, if that is set.
+
 Passwords and tokens are only read from files: `get_password()` reads
 `password_file`, and `get_password("token_file", None)` an optional one.
 
@@ -62,6 +69,12 @@ device, such as the ports of a switch, the same one.
   `release` when it is finished, and koid only calls it while `holding`
   is true, so a backend without `holding` leaves held keys and inserted
   images behind.
+
+A target's USB storage can come from another backend than the rest, see
+[storage.md](storage.md), and so can its picture, see [v4l2.md](v4l2.md).
+`koidaemon.backends.parts` passes each command to the right one, so none of
+the backends need know. Set `one_target` if a
+device can only be wired to one target, for koid to refuse a second.
 
 ### status
 

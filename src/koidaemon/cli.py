@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MIT
 
-"""The koid daemon and the koictl client.
+"""The koid daemon, the koictl client, and koid-gadget, which sets up the
+usb-gadget backend's USB gadgets as root.
 
 koictl exit status: 0 on success, 1 on failure, 2 for bad usage, 3 if the
 target's KVM cannot do what was asked.
@@ -15,12 +16,14 @@ import json
 import logging
 import os
 import pathlib
+import pwd
 import signal
 import ssl
 import sys
 import threading
 
-from koidaemon import __version__, config
+from koidaemon import __version__, config, gadget
+from koidaemon.backends.usb_gadget import USBGadgetBackend
 from koidaemon.client import Client
 from koidaemon.commands import MOUSE_BUTTONS, SNAPSHOT_FORMATS
 from koidaemon.daemon import Daemon
@@ -316,9 +319,60 @@ def koictl_main(argv: list[str] | None = None) -> int:
     return 0
 
 
+# ----------------------------------------------------------------------
+# koid-gadget
+# ----------------------------------------------------------------------
+
+def koid_gadget_main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="koid-gadget",
+        description="Set up the USB gadgets of the targets that use koid's usb-gadget "
+                    "backend.  Needs root.")
+    parser.add_argument("-c", "--config", type=pathlib.Path, default=config.DEFAULT_CONFIG,
+                        help="koid's configuration file (default: %(default)s)")
+    parser.add_argument("--user", default="koid",
+                        help="the user koid runs as (default: %(default)s)")
+    parser.add_argument("--version", action="version", version=__version__)
+    parser.add_argument("action", choices=("up", "run", "down"),
+                        help="up makes the gadgets, run keeps them connected to their "
+                             "targets, and down removes them")
+    args = parser.parse_args(argv)
+    setup_logging(1)
+
+    try:
+        if args.action == "down":
+            # Whatever the configuration says by now.
+            gadget.remove_all()
+            return 0
+        gadgets = _gadgets(config.load(args.config))
+        uid = pwd.getpwnam(args.user).pw_uid
+        if args.action == "up":
+            gadget.create_all(gadgets, uid)
+        elif gadgets:
+            gadget.Binder(gadgets, uid).run()
+    except KeyError:
+        print("koid-gadget: there is no user %s" % args.user, file=sys.stderr)
+        return EXIT_FAILED
+    except (KoiError, OSError) as error:
+        print("koid-gadget: %s" % error, file=sys.stderr)
+        return EXIT_FAILED
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+def _gadgets(settings: config.Config) -> list[gadget.Gadget]:
+    return [backend.gadget for target in settings.targets.values()
+            for backend in target.backends if isinstance(backend, USBGadgetBackend)]
+
+
 def koid() -> int:
     return koid_main()
 
 
 def koictl() -> int:
     return koictl_main()
+
+
+def koid_gadget() -> int:
+    return koid_gadget_main()

@@ -1,0 +1,17 @@
+# Sets up the USB gadgets of koid's usb-gadget backend, as root, so that
+# koid does not have to be.  See docs/usb-gadget.md.
+
+[Unit]
+Description=USB gadgets for koidaemon
+After=sys-kernel-config.mount
+Before=koidaemon.service
+
+[Service]
+Type=exec
+ExecStartPre=/usr/bin/koid-gadget --user koid up
+ExecStart=/usr/bin/koid-gadget --user koid run
+ExecStopPost=/usr/bin/koid-gadget down
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
