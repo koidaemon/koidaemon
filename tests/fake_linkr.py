@@ -76,6 +76,12 @@ class FakeLinkr:
         self.ping_wait = 1.0
         # Expire the token just before the ping.
         self.expire_at_ping = False
+        # Drop the connection, without a close frame, instead of answering
+        # these chunks: each entry does it once.  The chunk is not kept.
+        self.drop_at_chunks: list[int] = []
+        # Drop it once every chunk is in, before or after storing the image.
+        self.drop_before_end = False
+        self.drop_after_end = False
         # The pongs that came with a good token, decoded.
         self.pongs: list[dict] = []
         # Whether the USB device has mass storage, as firmware 1.8.0 says
@@ -301,6 +307,9 @@ class FakeLinkr:
                     if self.chatty:
                         self._chatter(handler)
                     continue
+                if index in self.drop_at_chunks:
+                    self.drop_at_chunks.remove(index)
+                    return
                 if index == self.ping_at_chunk:
                     self.ping_at_chunk = None
                     if not self._ping(handler):
@@ -320,6 +329,9 @@ class FakeLinkr:
                     self.ping_at_end = False
                     if not self._ping(handler):
                         return
+                if self.drop_before_end:
+                    self.drop_before_end = False
+                    return
                 parts = self.partial.pop(name)
                 data = b"".join(parts[index] for index in sorted(parts))
                 if hashlib.md5(data).hexdigest() != md5:
@@ -327,6 +339,9 @@ class FakeLinkr:
                                           proto.MESSAGE: "md5 mismatch"})
                     continue
                 self.images[name] = data
+                if self.drop_after_end:
+                    self.drop_after_end = False
+                    return
                 self._answer(handler, kind, answer_field, [(2, md5)])
 
     def _ping(self, handler) -> bool:

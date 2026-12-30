@@ -830,6 +830,91 @@ def test_a_refused_pong_logs_in_again(tmp_path, device, storage_backend, small_c
     assert device.logins == 2
 
 
+def sent_chunks(device) -> list[int]:
+    return [m["request"].get(4, 0) for m in device.ws_messages
+            if m["type"] == linkr_storage.UPLOAD_CHUNK]
+
+
+def test_an_upload_carries_on_after_the_connection_drops(tmp_path, device, storage_backend,
+                                                         small_chunks, slept):
+    device.drop_at_chunks = [2, 4]
+    image = local_image(tmp_path, 4500)
+    heard = []
+    image.progress = lambda done, total: heard.append(done)
+    storage_backend.storage_insert(image, "stick", True)
+    assert device.images[stored_name(image)] == image.path.read_bytes()
+    assert sent_chunks(device) == [0, 1, 2, 2, 3, 4, 4]
+    assert heard == [0, 1000, 2000, 2000, 3000, 4000, 4000, 4500]
+    assert slept.count(linkr_storage.RETRY_WAIT) == 2
+
+
+def test_an_unanswered_ping_is_got_over(tmp_path, device, storage_backend, small_chunks,
+                                        monkeypatch):
+    monkeypatch.setattr(linkr_storage._Upload, "_answer_ping", lambda self, message: None)
+    device.ping_at_chunk = 2
+    device.ping_wait = 0.1
+    image = local_image(tmp_path, 4500)
+    storage_backend.storage_insert(image, "stick", True)
+    assert device.pongs == []
+    assert device.images[stored_name(image)] == image.path.read_bytes()
+
+
+def test_an_upload_that_keeps_dropping_is_given_up_on(tmp_path, device, storage_backend,
+                                                      small_chunks, slept):
+    device.drop_at_chunks = [2] * 100
+    with pytest.raises(BackendError, match="broke off at chunk 2 of 5 .*connection closed"):
+        storage_backend.storage_insert(local_image(tmp_path, 4500), "stick", True)
+    assert sent_chunks(device) == [0, 1] + [2] * (linkr_storage.RETRIES + 1)
+    assert slept.count(linkr_storage.RETRY_WAIT) == linkr_storage.RETRIES
+
+
+def test_a_connection_cut_off_during_the_handshake_is_tried_again(
+        tmp_path, device, storage_backend, small_chunks, monkeypatch):
+    opened = []
+    real_open = linkr_storage.WebSocket.open
+
+    def cut_off_once(self):
+        opened.append(self)
+        if len(opened) == 2:
+            raise ConnectionResetError("reset by peer")
+        real_open(self)
+
+    monkeypatch.setattr(linkr_storage.WebSocket, "open", cut_off_once)
+    device.drop_at_chunks = [2]
+    image = local_image(tmp_path, 4500)
+    storage_backend.storage_insert(image, "stick", True)
+    assert len(opened) == 3
+    assert device.images[stored_name(image)] == image.path.read_bytes()
+
+
+def test_getting_further_allows_more_drops(tmp_path, device, storage_backend, small_chunks,
+                                           monkeypatch):
+    monkeypatch.setattr(linkr_storage, "RETRIES", 2)
+    device.drop_at_chunks = [1, 1, 2, 2, 3, 3]
+    image = local_image(tmp_path, 4500)
+    storage_backend.storage_insert(image, "stick", True)
+    assert device.images[stored_name(image)] == image.path.read_bytes()
+
+
+def test_a_drop_while_the_linkr_checks_the_image(tmp_path, device, storage_backend,
+                                                 small_chunks):
+    device.drop_before_end = True
+    image = local_image(tmp_path, 2500)
+    storage_backend.storage_insert(image, "stick", True)
+    assert device.images[stored_name(image)] == image.path.read_bytes()
+    assert sent_chunks(device) == [0, 1, 2]
+
+
+def test_a_drop_once_the_linkr_has_checked_the_image(tmp_path, device, storage_backend,
+                                                     small_chunks):
+    device.drop_after_end = True
+    image = local_image(tmp_path, 2500)
+    storage_backend.storage_insert(image, "stick", True)
+    # It has the image, so nothing is sent again.
+    assert [m["type"] for m in device.ws_messages].count(linkr_storage.UPLOAD_START) == 1
+    assert device.mounted == stored_name(image)
+
+
 def test_login_again_when_the_token_expires(device, storage_backend):
     storage_backend.storage_status()
     device.expire_tokens()

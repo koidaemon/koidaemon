@@ -213,10 +213,13 @@ Linkr's web interface can. koid waits up to two minutes (or the target's
 `timeout`, if longer) for the Linkr to answer each chunk: part way
 through a 3.9 GB upload, a 1.6.0 Linkr sometimes said nothing for more
 than 30 seconds, at a different chunk each time, and the next upload
-carried on. If it still does not answer, the error says at which chunk
-the upload stopped, how fast it had been going and how much space the
-Linkr has left. Uploads are slow:
-a 3.6 GB image took 16 minutes, about 3.3 MB/s.
+carried on. If the connection drops, koid waits five seconds, connects
+again and carries on from the chunk the Linkr asks for, giving up after
+five tries in a row that get no further. When it gives up, or the Linkr
+does not answer a chunk in time, the error says at which chunk the
+upload stopped, how fast it had been going and how much space the Linkr
+has left. Uploads are slow: a 3.6 GB image took 16 minutes, about
+3.3 MB/s.
 
 A ThinkPad T14s Gen 7 booted from an installer image presented this way
 (MBR and FAT32), listed in its F12 menu as "USB HDD Linkr Virtual
@@ -406,6 +409,9 @@ overview, and pointer acceleration put the pointer elsewhere than asked.
 Also on 1.8.0, a 1 GB ISO went up through koid on one connection in three
 and a half minutes, about 5 MB/s, with three pings answered on the way.
 A Linux target then read back exactly what was sent.
+Another upload of it carried on from a part left by an earlier koid, and
+again from the chunk it had got to after the connection was cut on
+purpose; that copy read back intact too.
 
 Not yet tried:
 

@@ -48,6 +48,11 @@ CHUNK_WAIT = 120.0
 # every chunk.
 END_WAIT = 600.0
 
+# How many times in a row to connect again when an upload's connection
+# drops, without getting any further, and how long to wait before each.
+RETRIES = 5
+RETRY_WAIT = 5.0
+
 # WsMessage's MessageType values, and the fields holding each request and
 # its answer.
 UPLOAD_START, UPLOAD_CHUNK, UPLOAD_END, UPLOAD_CANCEL = 8, 9, 10, 11
@@ -283,56 +288,91 @@ class LinkrStorage:
             contents = image.open()
         else:
             contents, md5 = _spool(image)
+        progress = _Progress(image.size)
+        LOG.info("uploading %s (%d bytes) to %s", name, image.size, self.url)
         try:
-            try:
-                self._send(contents, name, image.size, md5, image.report)
-            except _Expired:
-                # The Linkr carries on where the upload stopped.
-                self._jwt = None
-                self.login()
-                try:
-                    self._send(contents, name, image.size, md5, image.report)
-                except _Expired as error:
-                    raise BackendError("%s keeps refusing the login token during the upload"
-                                       % self.url) from error
+            self._send_all(contents, name, md5, progress, image.report)
         finally:
             contents.close()
 
-    def _send(self, contents: BinaryIO, name: str, size: int, md5: str,
-              report: Callable[[int], None]) -> None:
-        chunks = max(1, -(-size // CHUNK_SIZE))
-        LOG.info("uploading %s (%d bytes) to %s", name, size, self.url)
-        progress = _Progress(size, chunks)
+    def _send_all(self, contents: BinaryIO, name: str, md5: str, progress: _Progress,
+                  report: Callable[[int], None]) -> None:
+        """Send an image, carrying on where the Linkr says it stopped after
+        the connection drops or the login token expires.  Only so many
+        failures in a row are put up with; getting further than ever
+        before starts the count again."""
+        drops = 0
+        refused = False
+        while True:
+            furthest = progress.furthest
+            try:
+                self._send(contents, name, md5, progress, report)
+                return
+            except _Expired as error:
+                if progress.furthest > furthest:
+                    refused = False
+                if refused:
+                    raise BackendError("%s keeps refusing the login token during the upload"
+                                       % self.url) from error
+                refused = True
+                self._jwt = None
+                self.login()
+            except WebSocketError as error:
+                if progress.furthest > furthest:
+                    drops = 0
+                drops += 1
+                # A Linkr that never took the upload, or that has gone
+                # quiet for as long as koid waits, is given up on at once.
+                if progress.first is None or isinstance(error, _NoAnswer) or drops > RETRIES:
+                    raise BackendError("%s: the upload of %s broke off %s: %s; %s"
+                                       % (self.url, name, progress.where(), error,
+                                          self._space_left())) from error
+                LOG.warning("%s: the upload of %s broke off %s: %s; reconnecting (%d of %d)",
+                            self.url, name, progress.where(), error, drops, RETRIES)
+                time.sleep(RETRY_WAIT)
+                if progress.index >= progress.chunks and self._has(name, progress.size):
+                    # It finished checking the image after the drop.
+                    return
+
+    def _has(self, name: str, size: int) -> bool:
+        """Whether the Linkr lists a whole image of this name and size."""
         try:
-            with _Upload(self.url, self._jwt_or_login(), self._tls, self.timeout) as upload:
-                start = upload.ask(UPLOAD_START, [(1, VIRTUAL_DISK), (2, name), (3, md5),
-                                                  (4, size), (5, chunks)])
-                index = int(start.get(3, 0))
-                progress.begin(index)
+            stored, _mounted = self.images()
+        except BackendError:
+            # It may not be back yet; connecting again finds out.
+            return False
+        return any(entry.get("name") == name and entry.get("size") == size
+                   for entry in stored)
+
+    def _send(self, contents: BinaryIO, name: str, md5: str, progress: _Progress,
+              report: Callable[[int], None]) -> None:
+        """Send as much of an image as one connection takes."""
+        chunks = progress.chunks
+        with _Upload(self.url, self._jwt_or_login(), self._tls, self.timeout) as upload:
+            start = upload.ask(UPLOAD_START, [(1, VIRTUAL_DISK), (2, name), (3, md5),
+                                              (4, progress.size), (5, chunks)])
+            index = int(start.get(3, 0))
+            progress.begin(index)
+            report(index * CHUNK_SIZE)
+            if index:
+                LOG.info("the Linkr already has %d of the %d chunks of %s; carrying on",
+                         index, chunks, name)
+            while index < chunks:
+                contents.seek(index * CHUNK_SIZE)
+                data = contents.read(CHUNK_SIZE)
+                if not data:
+                    raise BackendError("%s ended before chunk %d" % (name, index))
+                answer = upload.ask(UPLOAD_CHUNK, [(1, VIRTUAL_DISK), (2, name), (3, md5),
+                                                   (4, index), (5, data)],
+                                    timeout=max(self.timeout, CHUNK_WAIT))
+                following = int(answer.get(2, 0))
+                if following <= index:
+                    raise BackendError("the Linkr asked for chunk %d again" % following)
+                index = following
+                progress.advance(index)
                 report(index * CHUNK_SIZE)
-                if index:
-                    LOG.info("the Linkr already has %d of the %d chunks of %s; carrying on",
-                             index, chunks, name)
-                while index < chunks:
-                    contents.seek(index * CHUNK_SIZE)
-                    data = contents.read(CHUNK_SIZE)
-                    if not data:
-                        raise BackendError("%s ended before chunk %d" % (name, index))
-                    answer = upload.ask(UPLOAD_CHUNK, [(1, VIRTUAL_DISK), (2, name), (3, md5),
-                                                       (4, index), (5, data)],
-                                        timeout=max(self.timeout, CHUNK_WAIT))
-                    following = int(answer.get(2, 0))
-                    if following <= index:
-                        raise BackendError("the Linkr asked for chunk %d again" % following)
-                    index = following
-                    progress.index = index
-                    report(index * CHUNK_SIZE)
-                upload.ask(UPLOAD_END, [(1, VIRTUAL_DISK), (2, name), (3, md5)],
-                           timeout=max(self.timeout, END_WAIT))
-        except WebSocketError as error:
-            raise BackendError("%s: the upload of %s broke off %s: %s; %s"
-                               % (self.url, name, progress.where(), error,
-                                  self._space_left())) from error
+            upload.ask(UPLOAD_END, [(1, VIRTUAL_DISK), (2, name), (3, md5)],
+                       timeout=max(self.timeout, END_WAIT))
 
     def _space_left(self) -> str:
         """How much space the Linkr says it has, for an error message."""
@@ -345,17 +385,25 @@ class LinkrStorage:
 class _Progress:
     """How far an upload got, for when it breaks off."""
 
-    def __init__(self, size: int, chunks: int) -> None:
+    def __init__(self, size: int) -> None:
         self.size = size
-        self.chunks = chunks
+        self.chunks = max(1, -(-size // CHUNK_SIZE))
         # The chunk the Linkr asked to start from, and the next to send.
         self.first: int | None = None
         self.index = 0
+        # The most chunks the Linkr has had, over every connection.
+        self.furthest = 0
         self._started = 0.0
 
     def begin(self, index: int) -> None:
-        self.first = self.index = index
+        """The Linkr said where to start, on a new connection."""
+        self.first = index
         self._started = time.monotonic()
+        self.advance(index)
+
+    def advance(self, index: int) -> None:
+        self.index = index
+        self.furthest = max(self.furthest, index)
 
     def where(self) -> str:
         if self.first is None:
@@ -388,6 +436,10 @@ class _Expired(Exception):
     """The Linkr said the login token had expired, part way through."""
 
 
+class _NoAnswer(WebSocketError):
+    """The Linkr did not answer in time, though the connection held."""
+
+
 class _Upload:
     """Requests and answers over the Linkr's WebSocket, open inside a with
     block."""
@@ -400,7 +452,11 @@ class _Upload:
                                 on_message=self._answer_ping, keep_messages=True)
 
     def __enter__(self) -> "_Upload":
-        self.socket.open()
+        try:
+            self.socket.open()
+        except OSError as error:
+            # Cut off during the handshake.
+            raise WebSocketError("cannot connect: %s" % error) from error
         return self
 
     def __exit__(self, *exc_info) -> None:
@@ -445,8 +501,8 @@ class _Upload:
             except WebSocketError:
                 if time.monotonic() < deadline:
                     raise
-                raise WebSocketError("the server sent no answer for %g seconds"
-                                     % timeout) from None
+                raise _NoAnswer("the server sent no answer for %g seconds"
+                                % timeout) from None
             if isinstance(message, str):
                 # The Linkr's answers are binary; text is something else.
                 continue
