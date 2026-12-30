@@ -241,8 +241,45 @@ def test_move_takes_a_snapshot_for_the_screen_size(device, backend):
     backend.mouse_move(500, 500)
     backend.mouse_move(2000, -3)
     assert device.snapshots == 1
-    assert device.controls == [[["mouse_abs", 0, 0.5, 1.0, 0, 0]],
-                               [["mouse_abs", 0, 1.0, 0.0, 0, 0]]]
+    # First a nudge, in case the target's screen is asleep.
+    assert unpaced(device.controls[0]) == [["mouse_rel", 0, 1, 0, 0, 0],
+                                           ["mouse_rel", 0, -1, 0, 0, 0]]
+    assert device.controls[1:] == [[["mouse_abs", 0, 0.5, 1.0, 0, 0]],
+                                   [["mouse_abs", 0, 1.0, 0.0, 0, 0]]]
+
+
+def test_the_mouse_wakes_the_screen_to_learn_its_size(device, backend):
+    device.asleep = True
+    backend.mouse_move(0, 1079)
+    assert device.controls[-1] == [["mouse_abs", 0, 0.0, 1.0, 0, 0]]
+
+
+def test_the_mouse_wakes_the_screen_of_a_linkr_in_mjpeg(device, storage_backend):
+    device.codec = 1
+    device.asleep = True
+    storage_backend.mouse_move(0, 1079)
+    assert device.controls[-1] == [["mouse_abs", 0, 0.0, 1.0, 0, 0]]
+
+
+def test_the_mouse_does_not_wait_long_for_a_picture(device, storage_backend, monkeypatch):
+    # The target's other commands, such as a key press, wait for it.
+    monkeypatch.setattr(linkr, "SCREEN_WAIT", 0.3)
+    monkeypatch.setattr(linkr, "SCREEN_RETRY", 0.1)
+    # A viewer waiting for a picture has the lock.
+    with storage_backend._view_lock:
+        started = time.monotonic()
+        with pytest.raises(BackendError, match="no picture within"):
+            storage_backend.mouse_move(5, 5)
+    # Nor does it when it is the one asking for the video.
+    device.codec = 1
+    device.media_frames = [b"not a jpeg"]
+    with pytest.raises(BackendError, match="no picture within"):
+        storage_backend.mouse_move(5, 5)
+    assert time.monotonic() - started < 5
+    # Nothing but the nudges was sent, and a viewer still has its own try.
+    assert len(device.controls) == 2
+    device.media_frames = [make_jpeg(1920, 1080)]
+    storage_backend.view_open().release()
 
 
 def test_click(device, backend):
@@ -368,6 +405,7 @@ def test_relative_settings(tmp_path):
 
 
 def test_relative_move_goes_by_the_corner(device, relative, slept):
+    relative.snapshot()
     relative.mouse_move(250, 150)
     assert device.snapshots == 1
     [events] = device.controls
@@ -398,6 +436,7 @@ def test_a_long_relative_move_is_sent_in_several_requests(tmp_path, device, slep
 
 
 def test_relative_move_off_the_screen_stops_at_its_edge(device, relative):
+    relative.snapshot()
     relative.mouse_move(1000, -5)
     moves = unpaced(device.controls[0])
     assert sum(event[2] for event in moves) == -300 + 299
@@ -405,6 +444,7 @@ def test_relative_move_off_the_screen_stops_at_its_edge(device, relative):
 
 
 def test_relative_drag_moves_on_from_the_last_position(device, relative):
+    relative.snapshot()
     relative.mouse_move(10, 10)
     relative.mouse_down("left")
     relative.mouse_move(20, 5)
@@ -417,6 +457,7 @@ def test_relative_drag_moves_on_from_the_last_position(device, relative):
 
 
 def test_relative_drag_by_nothing_sends_nothing(device, relative):
+    relative.snapshot()
     relative.mouse_move(10, 10)
     relative.mouse_down("left")
     relative.mouse_move(10, 10)

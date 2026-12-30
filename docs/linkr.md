@@ -91,6 +91,12 @@ Keys held with `keyboard.down` and buttons held with `mouse.down` hold the
 KVM (see [protocol.md](protocol.md)), and so does an image koid has
 mounted. `release` lets go of the keys and buttons and ejects the image.
 
+koid learns the screen's size, which it needs to place the pointer, from
+its first picture. If it has had none when the first mouse command comes,
+it moves the pointer by a pixel and back, which wakes a target's screen,
+and waits up to 20 seconds for a picture. If none comes, that command
+fails.
+
 A target with more than one screen takes the Linkr's absolute positions
 across all of them, not just the one the Linkr captures: in GNOME with a
 laptop's own panel on beside HDMI, a move to the middle of the HDMI

@@ -116,6 +116,10 @@ class FakeLinkr:
         # How many, the first ones opened, send nothing at all, as when the
         # target sent no video when they were opened.
         self.media_silent = 0
+        # Whether the target's screen is asleep, until a key or the mouse
+        # wakes it: no snapshot, and nothing on a media WebSocket opened
+        # meanwhile.
+        self.asleep = False
         self.media_sockets = 0
 
         fake = self
@@ -226,7 +230,7 @@ class FakeLinkr:
             return
         if method == "GET" and handler.path == "/api/public/snapshot":
             self.snapshots += 1
-            if self.codec != 0:
+            if self.codec != 0 or self.asleep:
                 # As a real Linkr answers outside the WebRTC mode.
                 self._json(handler, 200, {"code": 1, "message": "snapshot failed"})
                 return
@@ -240,6 +244,8 @@ class FakeLinkr:
                 return
             events = json.loads(body)["events"]
             self.controls.append(events)
+            if any(event[0] != "delay" for event in events):
+                self.asleep = False
             if not events or len(events) > 128:
                 # What a real Linkr (firmware 1.6.0) answers.
                 self._json(handler, 200, {"code": 1, "message": "control failed"})
@@ -379,7 +385,7 @@ class FakeLinkr:
         with self._lock:
             self.media_sockets += 1
             stalls = self.media_sockets <= self.media_stalls
-            silent = self.media_sockets <= self.media_silent
+            silent = self.asleep or self.media_sockets <= self.media_silent
         sent = 0
         while not closed.is_set():
             if silent or stalls and sent:

@@ -94,6 +94,11 @@ EVENT_DELAY_MS = 20
 # requests".
 RATE_REQUESTS = 5
 RATE_WINDOW = 1.0
+# How long a mouse command waits for a picture, to learn the screen's size,
+# and how long it leaves between tries.  Once a target's screen has woken
+# up, its picture took up to 15 seconds to come.
+SCREEN_WAIT = 20.0
+SCREEN_RETRY = 1.0
 # How many times a request refused for coming too fast is sent again.
 RATE_RETRIES = 3
 
@@ -381,24 +386,35 @@ class LinkrBackend(Backend):
         return status
 
     def snapshot(self) -> Snapshot:
+        return self._picture()
+
+    def _picture(self, limit: float | None = None) -> Snapshot:
+        """A snapshot, given up after about limit seconds, if any."""
         # In the MJPEG mode the viewers need, the public snapshot fails, so
         # snapshots then come from the video.  Hold the viewers' lock while
         # deciding which snapshot to take, and taking it: a viewer starting
         # meanwhile would switch the video mode under the public snapshot.
         asked = time.monotonic()
-        with self._view_lock:
+        if not self._view_lock.acquire(timeout=-1 if limit is None else limit):
+            raise BackendError("the Linkr sent no picture within %g seconds (is the target "
+                               "sending video?)" % limit)
+        try:
+            if limit is not None:
+                limit = max(asked + limit - time.monotonic(), SCREEN_RETRY)
             view = self._live_view()
             if view is not None:
                 data = view.latest(self.timeout)
             elif self._mjpeg:
-                data = self._fresh_frame(asked)
+                data = self._fresh_frame(asked, limit)
             else:
                 try:
                     return self._snapshot()
                 except BackendError:
                     if not self._in_mjpeg():
                         raise
-                data = self._fresh_frame(asked)
+                data = self._fresh_frame(asked, limit)
+        finally:
+            self._view_lock.release()
         self._screen = jpeg_size(data)
         return Snapshot("jpeg", data, *self._screen)
 
@@ -412,12 +428,13 @@ class LinkrBackend(Backend):
         self._mjpeg = self.storage.video_codec() != 0
         return self._mjpeg
 
-    def _fresh_frame(self, asked: float) -> bytes:
+    def _fresh_frame(self, asked: float, limit: float | None) -> bytes:
         """A frame from the video while nobody watches.  The caller holds
-        _view_lock, and asked for it at asked."""
-        view = self._start_view(asked)
+        _view_lock, asked for it at asked and can wait limit seconds, or
+        as long as a viewer."""
+        view = self._start_view(asked, limit)
         try:
-            frames = view.frames()
+            frames = view.frames(limit)
             # The first may be an old picture the Linkr had.
             next(frames, None)
             data = next(frames, None)
@@ -425,7 +442,7 @@ class LinkrBackend(Backend):
             view.release()
         if data is None:
             raise BackendError("no picture from the video of %s within %g seconds"
-                               % (self.target, view.frame_timeout))
+                               % (self.target, view.frame_timeout if limit is None else limit))
         return data
 
     def _snapshot(self) -> Snapshot:
@@ -446,7 +463,21 @@ class LinkrBackend(Backend):
 
     def _screen_size(self) -> tuple[int, int]:
         if self._screen is None:
-            self.snapshot()
+            # There is no picture while the target's screen is asleep, so
+            # move the pointer by a pixel and back to wake it.  The other
+            # commands for the target wait for this one, so do not wait as
+            # long as a snapshot: they may be key presses.
+            self._paced_control([["mouse_rel", self._buttons, 1, 0, 0, 0],
+                                 ["mouse_rel", self._buttons, -1, 0, 0, 0]])
+            deadline = time.monotonic() + SCREEN_WAIT
+            while self._screen is None:
+                try:
+                    self._picture(max(deadline - time.monotonic(), SCREEN_RETRY))
+                except BackendError:
+                    # The public snapshot fails at once.
+                    if time.monotonic() + SCREEN_RETRY >= deadline:
+                        raise
+                    time.sleep(SCREEN_RETRY)
         return self._screen
 
     def _live_view(self) -> LinkrView | None:
@@ -472,9 +503,9 @@ class LinkrBackend(Backend):
             self._view = view
             return view
 
-    def _start_view(self, asked: float) -> LinkrView:
-        """The video for one viewer.  The caller holds _view_lock, and
-        asked for it at asked."""
+    def _start_view(self, asked: float, limit: float | None = None) -> LinkrView:
+        """The video for one viewer.  The caller holds _view_lock, asked
+        for it at asked and can wait limit seconds, if not the timeout."""
         if self._view_failure is not None and self._view_failure[0] >= asked:
             # It failed for someone else while this caller waited for the
             # lock.  With no picture that takes the whole timeout, so if
@@ -482,11 +513,15 @@ class LinkrBackend(Backend):
             # target's other commands waiting for minutes, and with them
             # the key press that would wake its screen.
             raise BackendError(self._view_failure[1])
-        view = LinkrView(self.storage, self.url, self._tls, self.timeout, self.target)
+        view = LinkrView(self.storage, self.url, self._tls,
+                         self.timeout if limit is None else min(limit, self.timeout),
+                         self.target)
         try:
             view.start()
         except BackendError as error:
-            self._view_failure = (time.monotonic(), str(error))
+            if limit is None:
+                # A shorter try says nothing to those who can wait longer.
+                self._view_failure = (time.monotonic(), str(error))
             raise
         finally:
             # Starting may switch the Linkr to MJPEG and then fail.
