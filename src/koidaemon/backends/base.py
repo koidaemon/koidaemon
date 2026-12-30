@@ -26,6 +26,7 @@ from __future__ import annotations
 import pathlib
 from dataclasses import dataclass
 
+from koidaemon import commands
 from koidaemon.errors import ConfigError, Unsupported
 from koidaemon.uploads import DiskImage
 
@@ -51,8 +52,13 @@ class Settings:
     """
 
     def __init__(self, target: str, values: dict, config_dir: pathlib.Path,
-                 where: str | None = None) -> None:
+                 where: str | None = None,
+                 wanted: frozenset = frozenset(commands.ALL_CAPABILITIES)) -> None:
         self.target = target
+        # The capabilities the target uses the backend for, if it has them:
+        # another backend may supply the target's storage, or this one
+        # nothing else.  Most backends need not care.
+        self.wanted = wanted
         # How errors name where the settings came from.
         self.where = where or "target %r" % target
         self._values = dict(values)
@@ -121,6 +127,9 @@ class Backend:
     capabilities: frozenset = frozenset()
     # The mouse buttons it can press, of commands.MOUSE_BUTTONS.
     mouse_buttons: tuple = ("left", "right", "middle")
+    # Whether the device can only ever be wired to one target, so that a
+    # second target naming it is a mistake.
+    one_target = False
 
     def __init__(self, target: str, settings: Settings) -> None:
         self.target = target
@@ -129,6 +138,12 @@ class Backend:
     def resource(self) -> str:
         """The KVM device this target uses; calls are serialised per resource."""
         return "%s:%s" % (self.name, self.target)
+
+    @property
+    def backends(self) -> tuple[Backend, ...]:
+        """The backends the target uses: just this one, unless its storage
+        comes from another (see koidaemon.backends.storage)."""
+        return (self,)
 
     def describe(self) -> dict:
         """Static facts about the target, for the targets command."""

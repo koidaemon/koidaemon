@@ -41,9 +41,10 @@ import tempfile
 import termios
 import time
 
-from koidaemon import commands, keys
+from koidaemon import commands
 from koidaemon.backends.base import Backend, Settings, Snapshot
-from koidaemon.errors import BackendError, ConfigError, InvalidRequest, Unsupported
+from koidaemon.backends.reports import ReportKeyboard, ReportMouse
+from koidaemon.errors import BackendError, ConfigError, Unsupported
 from koidaemon.images import jpeg_size
 
 LOG = logging.getLogger(__name__)
@@ -87,9 +88,6 @@ STATUS_ERRORS = {
     0xE6: "the chip could not do it",
 }
 
-# A keyboard report has room for this many keys besides the modifiers.
-MAX_KEYS = 6
-
 # Media keys are bits in one of the chip's two extra reports: report 2
 # holds three bytes of media and browser keys, report 1 one byte of
 # system (ACPI) keys.  Each key, by its koidaemon.keys.MEDIA_KEYS name,
@@ -114,20 +112,8 @@ MEDIA_BITS = {
 }
 REPORT_SIZES = {MEDIA_REPORT: 3, ACPI_REPORT: 1}
 
-# Absolute mouse positions go from 0 to this, whatever the screen size;
-# wheel steps are signed bytes.
+# Absolute mouse positions go from 0 to this, whatever the screen size.
 MOUSE_MAX = 4095
-MAX_WHEEL_STEP = 127
-# A relative report moves the pointer by signed bytes.
-MAX_MOUSE_STEP = 127
-MOUSE_MODES = ("absolute", "relative")
-# How far each relative report moves by default.  Small steps keep a
-# target's pointer acceleration from scaling them much.
-MOUSE_STEP = 16
-MOUSE_BUTTONS = {"left": 0x01, "right": 0x02, "middle": 0x04, "back": 0x08, "forward": 0x10}
-
-# Pause between the clicks of a double click.
-CLICK_INTERVAL = 0.05
 
 # How long each keyboard report stands before the next, by default.  The
 # chip passes reports on as fast as they come, and UEFI on a Radxa Dragon
@@ -168,22 +154,12 @@ def decode_frame(buffer: bytes) -> tuple[int, bytes, int] | None:
     return frame[3], frame[5:-1], end
 
 
-def to_mouse_range(position: int, size: int) -> int:
-    """Scale a pixel position on a screen of this size to the chip's range.
-
-    Positions off the screen are pulled back onto its edge.
-    """
-    if size <= 1:
-        return 0
-    position = min(max(position, 0), size - 1)
-    return round(position * MOUSE_MAX / (size - 1))
-
-
-class NanoKVMUSBBackend(Backend):
+class NanoKVMUSBBackend(ReportKeyboard, ReportMouse, Backend):
     name = "nanokvm-usb"
+    device_name = "the NanoKVM-USB"
+    mouse_max = MOUSE_MAX
     capabilities = frozenset((commands.SNAPSHOT, commands.KEYBOARD, commands.KEYBOARD_MEDIA,
                               commands.MOUSE, commands.KVM_RESET))
-    mouse_buttons = tuple(MOUSE_BUTTONS)
 
     def __init__(self, target: str, settings: Settings) -> None:
         super().__init__(target, settings)
@@ -194,15 +170,8 @@ class NanoKVMUSBBackend(Backend):
         self.timeout = settings.get_float("timeout", 10.0)
         self.key_interval = settings.get_float("key_interval", KEY_INTERVAL)
         self.gst_launch = settings.get_str("gst_launch", "gst-launch-1.0")
-        self.mouse_mode = settings.get_str("mouse", "absolute")
-        self.mouse_step = settings.get_int("mouse_step", MOUSE_STEP)
+        self._take_mouse_settings(settings)
         settings.finish()
-        if self.mouse_mode not in MOUSE_MODES:
-            raise ConfigError("target %r: mouse must be %s"
-                              % (target, " or ".join(MOUSE_MODES)))
-        if not 1 <= self.mouse_step <= MAX_MOUSE_STEP:
-            raise ConfigError("target %r: mouse_step must be from 1 to %d"
-                              % (target, MAX_MOUSE_STEP))
         if self.width < 1 or self.height < 1:
             raise ConfigError("target %r: width and height must be positive" % target)
         if self.key_interval < 0:
@@ -210,13 +179,6 @@ class NanoKVMUSBBackend(Backend):
 
         self._fd: int | None = None
         self._buffer = b""
-        # What is held down: modifier bits, other keys in the order they
-        # were pressed, and mouse button bits.  Every report the chip
-        # takes says the whole state, so koid keeps it.
-        self._modifiers = 0
-        self._keys: list[int] = []
-        self._buttons = 0
-        self._position = (0, 0)
         # The chip's settings, read once: they only change when someone
         # reprograms it, and reading them takes four round trips.
         self._chip: dict | None = None
@@ -478,64 +440,9 @@ class NanoKVMUSBBackend(Backend):
     # Keyboard
     # ------------------------------------------------------------------
 
-    def _send_keys(self, modifiers: int, pressed: list[int]) -> None:
-        if len(pressed) > MAX_KEYS:
-            raise InvalidRequest("the NanoKVM-USB can hold at most %d keys besides "
-                                 "the modifiers" % MAX_KEYS)
-        report = bytes([modifiers, 0] + pressed + [0] * (MAX_KEYS - len(pressed)))
+    def _write_keys(self, report: bytes) -> None:
         self._checked(CMD_KEYBOARD, report)
         time.sleep(self.key_interval)
-
-    def _send_held_keys(self) -> None:
-        self._send_keys(self._modifiers, self._keys)
-
-    def type_text(self, text: str) -> None:
-        for character in text:
-            if character not in keys.CHARACTERS:
-                raise InvalidRequest("cannot type %r on a US keyboard" % character)
-        shift = 1 << (keys.LEFT_SHIFT - keys.LEFT_CTRL)
-        for character in text:
-            usage, needs_shift = keys.CHARACTERS[character]
-            modifiers = self._modifiers | (shift if needs_shift else 0)
-            others = [key for key in self._keys if key != usage]
-            if usage in self._keys:
-                # The target only types a key it sees go down, so let go
-                # of a held one first; it is held again afterwards.
-                self._send_keys(self._modifiers, others)
-            self._send_keys(modifiers, others + [usage])
-            self._send_held_keys()
-
-    def press(self, combinations: list[list[int]]) -> None:
-        for usages in combinations:
-            for usage in usages:
-                self._hold(usage)
-                self._send_held_keys()
-            for usage in reversed(usages):
-                self._release(usage)
-                self._send_held_keys()
-
-    def _hold(self, usage: int) -> None:
-        if usage in keys.MODIFIERS:
-            self._modifiers |= 1 << (usage - keys.LEFT_CTRL)
-        elif usage not in self._keys:
-            if len(self._keys) >= MAX_KEYS:
-                raise InvalidRequest("the NanoKVM-USB can hold at most %d keys besides "
-                                     "the modifiers" % MAX_KEYS)
-            self._keys.append(usage)
-
-    def _release(self, usage: int) -> None:
-        if usage in keys.MODIFIERS:
-            self._modifiers &= ~(1 << (usage - keys.LEFT_CTRL))
-        elif usage in self._keys:
-            self._keys.remove(usage)
-
-    def key_down(self, usage: int) -> None:
-        self._hold(usage)
-        self._send_held_keys()
-
-    def key_up(self, usage: int) -> None:
-        self._release(usage)
-        self._send_held_keys()
 
     def media_press(self, names: list[str]) -> None:
         for name in names:
@@ -554,73 +461,10 @@ class NanoKVMUSBBackend(Backend):
     # Mouse
     # ------------------------------------------------------------------
 
-    def _send_mouse(self, wheel: int = 0) -> None:
-        if self.mouse_mode == "relative":
-            self._send_relative(0, 0, wheel)
-            return
-        x = to_mouse_range(self._position[0], self.width)
-        y = to_mouse_range(self._position[1], self.height)
-        data = bytes([0x02, self._buttons]) + x.to_bytes(2, "little") \
-            + y.to_bytes(2, "little") + bytes([wheel & 0xFF])
-        self._checked(CMD_MOUSE_ABSOLUTE, data)
+    def _write_absolute(self, buttons: int, x: int, y: int, wheel: int) -> None:
+        self._checked(CMD_MOUSE_ABSOLUTE, bytes([0x02, buttons]) + x.to_bytes(2, "little")
+                      + y.to_bytes(2, "little") + bytes([wheel & 0xFF]))
 
-    def _send_relative(self, dx: int, dy: int, wheel: int = 0) -> None:
-        data = bytes([0x01, self._buttons, dx & 0xFF, dy & 0xFF, wheel & 0xFF])
-        self._checked(CMD_MOUSE_RELATIVE, data)
-
-    def _move_relative(self, dx: int, dy: int, step: int) -> None:
-        """Move by (dx, dy) in reports of at most step on each axis."""
-        while dx or dy:
-            x = max(-step, min(step, dx))
-            y = max(-step, min(step, dy))
-            self._send_relative(x, y)
-            dx -= x
-            dy -= y
-
-    def mouse_move(self, x: int, y: int) -> None:
-        if self.mouse_mode == "absolute":
-            self._position = (x, y)
-            self._send_mouse()
-            return
-        x = min(max(x, 0), self.width - 1)
-        y = min(max(y, 0), self.height - 1)
-        if self._buttons:
-            # Dragging: going by the corner would drag there too, so move
-            # on from where the last move left the pointer.
-            self._move_relative(x - self._position[0], y - self._position[1],
-                                self.mouse_step)
-        else:
-            # A relative mouse cannot tell where the pointer is, so push
-            # it into the top-left corner first, by more than the whole
-            # screen, and count from there.
-            self._move_relative(-self.width, -self.height, MAX_MOUSE_STEP)
-            self._move_relative(x, y, self.mouse_step)
-        self._position = (x, y)
-
-    def mouse_click(self, button: str, count: int, x: int | None, y: int | None) -> None:
-        if x is not None:
-            self.mouse_move(x, y)
-        bit = MOUSE_BUTTONS[button]
-        for click in range(count):
-            if click:
-                time.sleep(CLICK_INTERVAL)
-            self._buttons |= bit
-            self._send_mouse()
-            self._buttons &= ~bit
-            self._send_mouse()
-
-    def mouse_down(self, button: str) -> None:
-        self._buttons |= MOUSE_BUTTONS[button]
-        self._send_mouse()
-
-    def mouse_up(self, button: str) -> None:
-        self._buttons &= ~MOUSE_BUTTONS[button]
-        self._send_mouse()
-
-    def mouse_scroll(self, notches: int) -> None:
-        # Positive scrolls up, as with a USB wheel.
-        remaining = notches
-        while remaining:
-            step = max(-MAX_WHEEL_STEP, min(MAX_WHEEL_STEP, remaining))
-            self._send_mouse(step)
-            remaining -= step
+    def _write_relative(self, buttons: int, dx: int, dy: int, wheel: int) -> None:
+        self._checked(CMD_MOUSE_RELATIVE,
+                      bytes([0x01, buttons, dx & 0xFF, dy & 0xFF, wheel & 0xFF]))
