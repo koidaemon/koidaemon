@@ -1310,6 +1310,46 @@ def test_a_viewer_gets_the_video_once_the_target_wakes_up(device, storage_backen
     view.release()
 
 
+def test_everyone_waiting_for_the_video_hears_that_it_failed(device, storage_backend,
+                                                            monkeypatch):
+    device.codec = 1
+    starts = []
+    starting, fail = threading.Event(), threading.Event()
+
+    def failing_start(self):
+        starts.append(self)
+        starting.set()
+        assert fail.wait(5)
+        raise BackendError("no picture")
+
+    monkeypatch.setattr(linkr.LinkrView, "start", failing_start)
+    errors = []
+
+    def ask(what):
+        with pytest.raises(BackendError) as caught:
+            what()
+        errors.append(str(caught.value))
+
+    # Know the Linkr is in MJPEG, so that the snapshot needs the video.
+    storage_backend._mjpeg = True
+    waiting = [threading.Thread(target=ask, args=(what,)) for what in (
+        storage_backend.view_open, storage_backend.view_open, storage_backend.snapshot)]
+    waiting[0].start()
+    assert starting.wait(5)
+    for thread in waiting[1:]:
+        thread.start()
+    # Not time.sleep(), which the tests replace: let them reach the lock.
+    threading.Event().wait(0.3)
+    fail.set()
+    for thread in waiting:
+        thread.join(5)
+    assert errors == ["no picture"] * 3
+    assert len(starts) == 1
+    # Whoever asks later has another try.
+    ask(storage_backend.view_open)
+    assert len(starts) == 2
+
+
 def test_viewing_a_linkr_with_no_picture_fails(tmp_path, device):
     (tmp_path / "password").write_text(device.password + "\n")
     backend = make_backend(tmp_path, device.url, password_file="password", timeout=1)

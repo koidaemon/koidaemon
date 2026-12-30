@@ -194,6 +194,8 @@ class LinkrBackend(Backend):
         # Whether a viewer has left the Linkr in MJPEG, where the public
         # snapshot fails.
         self._mjpeg = False
+        # When the video last failed to start, and why.
+        self._view_failure: tuple[float, str] | None = None
         # The Linkr's model, serial number and firmware, read once with the
         # login the images take, so that status needs no login.
         self._device: dict | None = None
@@ -383,19 +385,20 @@ class LinkrBackend(Backend):
         # snapshots then come from the video.  Hold the viewers' lock while
         # deciding which snapshot to take, and taking it: a viewer starting
         # meanwhile would switch the video mode under the public snapshot.
+        asked = time.monotonic()
         with self._view_lock:
             view = self._live_view()
             if view is not None:
                 data = view.latest(self.timeout)
             elif self._mjpeg:
-                data = self._fresh_frame()
+                data = self._fresh_frame(asked)
             else:
                 try:
                     return self._snapshot()
                 except BackendError:
                     if not self._in_mjpeg():
                         raise
-                data = self._fresh_frame()
+                data = self._fresh_frame(asked)
         self._screen = jpeg_size(data)
         return Snapshot("jpeg", data, *self._screen)
 
@@ -409,10 +412,10 @@ class LinkrBackend(Backend):
         self._mjpeg = self.storage.video_codec() != 0
         return self._mjpeg
 
-    def _fresh_frame(self) -> bytes:
+    def _fresh_frame(self, asked: float) -> bytes:
         """A frame from the video while nobody watches.  The caller holds
-        _view_lock."""
-        view = self._start_view()
+        _view_lock, and asked for it at asked."""
+        view = self._start_view(asked)
         try:
             frames = view.frames()
             # The first may be an old picture the Linkr had.
@@ -458,21 +461,33 @@ class LinkrBackend(Backend):
         # a few seconds, waits here and then joins it.  fps is not passed
         # on: the Linkr's MJPEG has no frame rate setting that koid knows
         # of, so each viewer is only sent fewer frames.
+        asked = time.monotonic()
         with self._view_lock:
             if self._closed:
                 raise BackendError("%s is closed: koid is stopping" % self.target)
             if self._view is not None and self._view.join():
                 return self._view
             self._view = None
-            view = self._start_view()
+            view = self._start_view(asked)
             self._view = view
             return view
 
-    def _start_view(self) -> LinkrView:
-        """The video for one viewer.  The caller holds _view_lock."""
+    def _start_view(self, asked: float) -> LinkrView:
+        """The video for one viewer.  The caller holds _view_lock, and
+        asked for it at asked."""
+        if self._view_failure is not None and self._view_failure[0] >= asked:
+            # It failed for someone else while this caller waited for the
+            # lock.  With no picture that takes the whole timeout, so if
+            # everyone waiting tried in turn, a snapshot could keep the
+            # target's other commands waiting for minutes, and with them
+            # the key press that would wake its screen.
+            raise BackendError(self._view_failure[1])
         view = LinkrView(self.storage, self.url, self._tls, self.timeout, self.target)
         try:
             view.start()
+        except BackendError as error:
+            self._view_failure = (time.monotonic(), str(error))
+            raise
         finally:
             # Starting may switch the Linkr to MJPEG and then fail.
             self._mjpeg = self._mjpeg or view.in_mjpeg
