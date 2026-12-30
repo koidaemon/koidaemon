@@ -121,6 +121,9 @@ class Backend:
     capabilities: frozenset = frozenset()
     # The mouse buttons it can press, of commands.MOUSE_BUTTONS.
     mouse_buttons: tuple = ("left", "right", "middle")
+    # Whether the device can only ever be wired to one target, so that a
+    # second target naming it is a mistake.
+    one_target = False
 
     def __init__(self, target: str, settings: Settings) -> None:
         self.target = target
@@ -129,6 +132,12 @@ class Backend:
     def resource(self) -> str:
         """The KVM device this target uses; calls are serialised per resource."""
         return "%s:%s" % (self.name, self.target)
+
+    @property
+    def backends(self) -> tuple[Backend, ...]:
+        """The backends the target uses: just this one, unless its storage
+        comes from another (see koidaemon.backends.storage)."""
+        return (self,)
 
     def describe(self) -> dict:
         """Static facts about the target, for the targets command."""
