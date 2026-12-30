@@ -113,6 +113,9 @@ class FakeLinkr:
         # and then nothing, as a real Linkr's sometimes do; and how many
         # have been opened.
         self.media_stalls = 0
+        # How many, the first ones opened, send nothing at all, as when the
+        # target sent no video when they were opened.
+        self.media_silent = 0
         self.media_sockets = 0
 
         fake = self
@@ -376,9 +379,10 @@ class FakeLinkr:
         with self._lock:
             self.media_sockets += 1
             stalls = self.media_sockets <= self.media_stalls
+            silent = self.media_sockets <= self.media_silent
         sent = 0
         while not closed.is_set():
-            if stalls and sent:
+            if silent or stalls and sent:
                 closed.wait(0.01)
                 continue
             frames = self.media_frames

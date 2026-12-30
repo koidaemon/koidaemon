@@ -1300,6 +1300,16 @@ def test_linkr_viewers_wait_for_the_video_to_be_opened_again(device, storage_bac
     view.release()
 
 
+def test_a_viewer_gets_the_video_once_the_target_wakes_up(device, storage_backend, monkeypatch):
+    monkeypatch.setattr(linkr_video, "START", 0.2)
+    # A WebSocket opened while the target sends no video stays silent.
+    device.media_silent = 2
+    view = storage_backend.view_open()
+    assert next(view.frames(timeout=5)) == device.media_frames[0]
+    assert device.media_sockets == 3
+    view.release()
+
+
 def test_viewing_a_linkr_with_no_picture_fails(tmp_path, device):
     (tmp_path / "password").write_text(device.password + "\n")
     backend = make_backend(tmp_path, device.url, password_file="password", timeout=1)

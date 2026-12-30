@@ -293,7 +293,11 @@ koid
 It fails if the Linkr sends no picture within `timeout` seconds, for one
 when the target sends no video: with no HDMI signal, a Linkr running
 firmware 1.8.0 sends nothing on the media WebSocket, and may close it
-after 20 seconds or more. Everyone watching shares the one media WebSocket.
+after 20 seconds or more. When this was tried, it sent nothing on that
+WebSocket, or on others opened beside it, once the signal was back either,
+as when a key press wakes the target's screen. So koid opens another in
+its place every 7 seconds until a picture comes. Everyone watching shares
+the one media WebSocket.
 
 A viewer's `fps` is not passed on to the Linkr, which sends 25 to 60
 frames a second whatever is asked: koid knows of no frame rate setting

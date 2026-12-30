@@ -58,7 +58,9 @@ READ_POLL = 0.25
 STALL = 2.0
 # A new WebSocket can wait this long for its frames to start flowing.  The
 # Linkr may send the last picture it has straight away, but then the new
-# frames took up to 6 seconds to come.
+# frames took up to 6 seconds to come.  When tried, one opened while the
+# target sent no video got none once the target did, and neither did others
+# opened beside it.
 START = 7.0
 # How long viewers wait for a frame, which allows for a few new
 # WebSockets.
@@ -79,10 +81,20 @@ class LinkrMedia:
         self._socket: WebSocket | None = None
 
     def _open_media(self) -> bytes:
-        """Switch to MJPEG, open the WebSocket and return its first picture."""
+        """Switch to MJPEG, open the WebSocket and return its first picture.
+        If none comes, open another, for as long as timeout allows: the
+        target's screen may wake up meanwhile."""
         self._use_mjpeg()
-        self._socket = self._connect()
-        return self._first_frame()
+        started = time.monotonic()
+        while True:
+            self._socket = self._connect()
+            frame = self._first_frame(started)
+            if frame is not None:
+                return frame
+            self._close_socket()
+            if time.monotonic() - started >= self.timeout:
+                raise BackendError("the Linkr sent no picture within %g seconds (is the "
+                                   "target sending video?)" % self.timeout)
 
     def _connect(self) -> WebSocket:
         """A new media WebSocket, open."""
@@ -108,17 +120,18 @@ class LinkrMedia:
         self.in_mjpeg = True
         time.sleep(MODE_SETTLE)
 
-    def _first_frame(self) -> bytes:
-        started = time.monotonic()
-        deadline = started + self.timeout
+    def _first_frame(self, started: float) -> bytes | None:
+        """The first picture on the WebSocket, or None if it is time to
+        open another.  started is when the first one was opened."""
+        deadline = min(time.monotonic() + START, started + self.timeout)
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                break
+                return None
             try:
                 message = self._socket.receive(timeout=remaining)
             except WebSocketTimeout:
-                break
+                return None
             except WebSocketError as error:
                 # With no HDMI signal, a Linkr sends nothing, and may close
                 # the WebSocket after 20 seconds or more.
@@ -127,8 +140,6 @@ class LinkrMedia:
                                    % (time.monotonic() - started)) from error
             if jpeg_size(message) is not None:
                 return message
-        raise BackendError("the Linkr sent no picture within %g seconds (is the target "
-                           "sending video?)" % self.timeout)
 
     def _close_socket(self) -> None:
         socket, self._socket = self._socket, None
