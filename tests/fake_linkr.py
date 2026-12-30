@@ -86,8 +86,12 @@ class FakeLinkr:
         self.pongs: list[dict] = []
         # Whether the USB device has mass storage, as firmware 1.8.0 says
         # in /api/usb/status; None for earlier firmware, which does not
-        # have it.
+        # have it.  With it, .iso files go in a CD drive of their own.
         self.mass_storage: bool | None = None
+        # Whether the target locks the CD drive, as Linux does.
+        self.cd_locked = False
+        # How many mounts, unmounts and deletes to refuse for being busy.
+        self.busy = 0
 
         fake = self
 
@@ -234,7 +238,12 @@ class FakeLinkr:
         elif method == "GET" and path == "/api/usb/status" and self.mass_storage is not None:
             self._ok(handler, {"phase": "ready", "pending": False, "applied": {
                 "functions": {"keyboard": True, "absolute_mouse": True,
-                              "relative_mouse": True, "mass_storage": self.mass_storage}}})
+                              "relative_mouse": True, "mass_storage": self.mass_storage}},
+                "observed": {"luns": self._luns() if self.mass_storage else []}})
+        elif method != "GET" and self.busy:
+            self.busy -= 1
+            self._json(handler, 200, {"code": 1, "message":
+                                      "another USB operation is in progress"})
         elif method == "POST" and path == "/api/storage/mount":
             if self.mass_storage is False:
                 self._json(handler, 200, {"code": 1, "message":
@@ -245,6 +254,11 @@ class FakeLinkr:
                 return
             self.mounted = body["filename"]
             self._ok(handler)
+        elif (method == "POST" and path == "/api/storage/unmount" and self.cd_locked
+              and self.mass_storage and self.mounted.endswith(".iso")):
+            self._json(handler, 200, {"code": 1, "message":
+                                      "host prevents medium removal: write functions/"
+                                      "mass_storage.usb0/lun.0/file: device or resource busy"})
         elif method == "POST" and path == "/api/storage/unmount":
             self.mounted = ""
             self._ok(handler)
@@ -258,6 +272,14 @@ class FakeLinkr:
             self._ok(handler)
         else:
             self._json(handler, 404, {"code": 404, "message": "Not Found"})
+
+    def _luns(self) -> list[dict]:
+        luns = []
+        for index, cdrom in enumerate((True, False)):
+            file = self.mounted if self.mounted.endswith(".iso") == cdrom else ""
+            luns.append({"index": index, "file": file, "read_only": cdrom, "cdrom": cdrom,
+                         "removable": True, "media_present": bool(file)})
+        return luns
 
     # The WebSocket, for uploads.
 

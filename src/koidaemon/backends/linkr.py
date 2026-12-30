@@ -15,8 +15,12 @@ go through the API its web interface uses (koidaemon.backends.
 linkr_storage), which needs the Linkr's own user and password.  Without
 password_file there is no USB storage.
 
-Every image a Linkr presents is writable, so by default koid deletes its
-copy of an image on eject and release, and uploads it afresh on insert;
+From firmware 1.8.0 a Linkr presents .iso files as a CD and .img files as
+a USB stick, so koid stores an image under a name that gives the drive
+asked for.  Earlier firmware presents everything as a stick.
+
+A target can write to any stick a Linkr presents, so by default koid
+deletes its copy of an image on eject and release, and uploads it afresh on insert;
 keep_images keeps them, at the risk of presenting what a target wrote.
 
 Configuration:
@@ -169,7 +173,10 @@ class LinkrBackend(Backend):
         self.storage: LinkrStorage | None = None
         if password is not None:
             self.storage = LinkrStorage(self.url, user, password, self._tls, self.timeout)
-            self.capabilities = self.capabilities | {commands.STORAGE_STICK}
+            # Whether it can present a CD depends on its firmware, which
+            # takes a login to find out, so storage_insert() checks.
+            self.capabilities = self.capabilities | {commands.STORAGE_STICK,
+                                                     commands.STORAGE_CDROM}
         # The Linkr's model, serial number and firmware, read once with the
         # login the images take, so that status needs no login.
         self._device: dict | None = None
@@ -519,9 +526,7 @@ class LinkrBackend(Backend):
 
     def storage_insert(self, image: DiskImage, mode: str, writable: bool) -> dict:
         storage = self._storage()
-        if mode != "stick":
-            raise Unsupported("a Linkr presents images only as a USB stick")
-        # The target can always write to what a Linkr presents, whatever
+        # The target can always write to a stick a Linkr presents, whatever
         # writable asks.  That does no harm to an insert that did not ask
         # for it, as each starts from a fresh copy, and storage_status()
         # says it is writable.
@@ -532,12 +537,17 @@ class LinkrBackend(Backend):
                                "USB gadget, then save and apply" % self.url)
 
         name = image_name(image.name, image.digest())
+        if any(drive.get("cdrom") for drive in storage.drives()):
+            name = _name_for(name, mode)
+        elif mode != "stick":
+            raise Unsupported("%s presents images only as a USB stick: a Linkr has a CD "
+                              "drive from firmware 1.8.0" % self.url)
         stored, mounted = storage.images()
         sizes = {entry.get("name"): entry.get("size") for entry in stored}
         presented = mounted == name and self._inserted == name
         if sizes.get(name) == image.size and not self.keep_images and not presented:
-            # Every Linkr image is writable, so a whole copy left from
-            # before may hold what a target wrote to it: start clean.  An
+            # Any stick is writable, so a whole copy left from before may
+            # hold what a target wrote to it: start clean.  An
             # upload that stopped part way was never presented, so it is
             # carried on from, and one koid presents now is left alone,
             # as the target holding it is the one that wrote to it.
@@ -557,6 +567,12 @@ class LinkrBackend(Backend):
             if image.size > free:
                 raise BackendError("the Linkr has %d bytes free, not enough for %s (%d bytes)"
                                    % (free, image.name, image.size))
+            if mounted and mounted != name:
+                # Before the upload, which can take many minutes, as the
+                # target may have the drive locked.
+                storage.unmount()
+                self._replugged()
+                self._inserted = None
             storage.upload(image, name)
             stored, mounted = storage.images()
             if not any(entry.get("name") == name and entry.get("size") == image.size
@@ -572,6 +588,9 @@ class LinkrBackend(Backend):
         status = self.storage_status()
         if status["image"] != name:
             raise BackendError("the Linkr did not mount %s" % name)
+        if status["mode"] != mode:
+            raise BackendError("the Linkr presents %s as a %s, not a %s"
+                               % (name, status["mode"], mode))
         return status
 
     def storage_eject(self) -> None:
@@ -587,17 +606,30 @@ class LinkrBackend(Backend):
         self._inserted = None
 
     def storage_status(self) -> dict:
-        _stored, mounted = self._storage().images()
+        storage = self._storage()
+        _stored, mounted = storage.images()
         if self._inserted and mounted != self._inserted:
             # Someone unmounted it, on the Linkr's own web page.
             self._inserted = None
+        drive = {}
+        if mounted:
+            drive = next((each for each in storage.drives() if each.get("file") == mounted), {})
+        # Without a word from the Linkr, what earlier firmware always does.
         return {
             "inserted": bool(mounted),
             "image": mounted or None,
-            # The Linkr has no other way to present an image.
-            "mode": "stick",
-            "writable": True,
+            "mode": "cdrom" if drive.get("cdrom") else "stick",
+            "writable": not drive.get("read_only"),
         }
+
+
+def _name_for(name: str, mode: str) -> str:
+    """The name that has a Linkr with a CD drive present an image as mode
+    asks: it goes by the extension, .iso for the CD drive."""
+    is_iso = name.lower().endswith(".iso")
+    if mode == "cdrom":
+        return name if is_iso else name + ".iso"
+    return name + ".img" if is_iso else name
 
 
 def _web_code(usage: int) -> str:

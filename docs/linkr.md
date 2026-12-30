@@ -171,8 +171,9 @@ koid does not use them.
 `storage.insert` uploads the image to the Linkr, then presents it:
 
 1. logs in with `user` and `password_file`;
-2. uploads the image, named `koid-<first 12 hex digits of its SHA-256>-<file name>`;
-3. unmounts whatever else is mounted, and mounts it.
+2. unmounts whatever else is mounted;
+3. uploads the image, named `koid-<first 12 hex digits of its SHA-256>-<file name>`,
+   and mounts it.
 
 Firmware 1.8.0 lets the Linkr's USB device go without mass storage, and
 a Linkr updated to it from 1.7.0 had it off. It then takes an upload but
@@ -182,10 +183,30 @@ anything. Turn on "Virtual CD-ROM and disk" in the Linkr's web
 interface, under Advanced settings, USB gadget, then save and apply the
 configuration. Earlier firmware has no such setting.
 
-The Linkr can only present an image as a USB stick, and the target can
-always write to it, so koid refuses `--cdrom`, and an image inserted
-without `--writable` is writable all the same, as `storage.status` says.
-Writes reach the image stored on the Linkr and stay
+From firmware 1.8.0 the Linkr has two drives, a read-only CD drive and a
+disk, and picks one by the image's extension: `.iso` goes in the CD
+drive and `.img` in the disk. koid presents an image as it is asked to,
+whatever it is called, by storing it under a name that ends as the drive
+needs: with `--cdrom`, `disk.img` is stored as `...-disk.img.iso`, and
+without it `installer.iso` as `...-installer.iso.img`. Earlier firmware
+presents everything as a disk, so there koid refuses `--cdrom`.
+
+A Linux target locks a CD drive as soon as it sees a disc in it, even
+when nothing uses it. The Linkr cannot take the disc out of a locked
+drive, not from its own web interface either, so `storage.eject`,
+`release` and an insert that replaces the CD fail and say so. Unlock the
+drive on the target, then try again:
+
+```sh
+eject -i off /dev/sr0
+```
+
+The target locks it again when the next disc goes in. An image presented
+as a USB stick has no such lock, unless the target has it mounted.
+
+The target can always write to a USB stick the Linkr presents, so an
+image inserted without `--writable` is writable all the same, as
+`storage.status` says. Writes reach the image stored on the Linkr and stay
 there, so a stored image is not what its name says once a target has
 had it. So that every insert starts from a clean copy, koid deletes its
 image when it is ejected, by `storage.eject` or `release`, and an insert
@@ -226,10 +247,11 @@ A ThinkPad T14s Gen 7 booted from an installer image presented this way
 Media". It did not list Debian's arm64 live ISO, a hybrid ISO, presented
 the same way.
 
-Mounting and unmounting re-plug the Linkr's whole USB device, keyboard
-and mouse included, so the target sees them disconnect for a couple of
+Before firmware 1.8.0, mounting and unmounting re-plug the Linkr's whole
+USB device, keyboard and mouse included, so the target sees them disconnect for a couple of
 seconds, and anything held with `keyboard.down` or `mouse.down` is let
-go; koid then counts them as released. koid does not mount again an image
+go; koid then counts them as released. Firmware 1.8.0 leaves the USB
+device plugged in. koid does not mount again an image
 that is already mounted.
 
 ## The Linkr's private API
@@ -259,7 +281,7 @@ client also does:
 | `GET /api/storage/list` | `{"list": [{"name", "md5", "size", "mod_time"}], "mounted": NAME or ""}` |
 | `GET /api/storage/space` | `{"total", "used", "free"}` in bytes (13.5 GB on a 1.6.0 Linkr) |
 | `GET /api/virtual/device` | `{"ncm", "uac", "ums"}`: which USB gadget functions are on |
-| `GET /api/usb/status` | firmware 1.8.0: the USB device's functions as set (`desired`) and in use (`applied`), among them `mass_storage`, and whether a change is still being applied (`phase`, `pending`) |
+| `GET /api/usb/status` | firmware 1.8.0: the USB device's functions as set (`desired`) and in use (`applied`), among them `mass_storage`, whether a change is still being applied (`phase`, `pending`), and under `observed.luns` each drive's `cdrom`, `read_only`, `file` and `media_present` |
 | `POST /api/storage/mount` `{"filename": NAME}` | presents an image to the target |
 | `POST /api/storage/unmount` | disconnects it (the page does this before every mount) |
 | `DELETE /api/storage/file` `{"filename": NAME, "md5": MD5}` | deletes an image |
@@ -268,7 +290,13 @@ Firmware 1.8.0's web interface changes the USB device's functions with
 `PUT /api/usb/config` and `POST /api/usb/apply`; koid only reads them.
 
 Mounting takes only a file name: the page offers no choice of CD or
-stick, and no read-only setting. Each of these answers `{"code": 0,
+stick, and no read-only setting. A 1.8.0 Linkr refuses an unmount with
+"host prevents medium removal" when the target has locked the drive, and
+its page says media are never forcibly removed. It also refuses about
+one mount, unmount or delete in twelve with "another USB operation is in
+progress", and takes it a second or so later; koid asks again for up to
+30 seconds. Deleting an `.incomplete` file needs the MD5 the list gives
+for it: without, the Linkr answers success and deletes nothing. Each of these answers `{"code": 0,
 "data": {}}` on success. The list's `md5` is empty even for an image
 uploaded with one, so it cannot say whether an image is already there.
 
@@ -293,11 +321,14 @@ explain the lost keys. koid leaves these settings alone.
 - The Linkr is one USB 2.0 device, "Radxa Linkr USB Gadget" (`1d6b:0104`),
   with three HID interfaces for the keyboard and mouse and, while an
   image is mounted, a mass storage interface.
-- A mounted image is a removable disk ("Linkr Virtual Media", SCSI type
-  0), never a CD, and the target can write to it: writes reach the image
-  stored on the Linkr and are still there after unmounting and mounting
-  again. There is no read-only setting.
-- Mounting and unmounting re-plug the whole gadget, keyboard and mouse
+- Before firmware 1.8.0 a mounted image is a removable disk ("Linkr
+  Virtual Media", SCSI type 0), never a CD, and the target can write to
+  it: writes reach the image stored on the Linkr and are still there
+  after unmounting and mounting again. There is no read-only setting.
+- With firmware 1.8.0 the target always sees both drives, empty when
+  nothing is mounted: a CD drive (`/dev/sr0` on Linux), and a disk that
+  it can write to.
+- Before firmware 1.8.0, mounting and unmounting re-plug the whole gadget, keyboard and mouse
   included: the target sees the Linkr disconnect and come back about two
   seconds later, so anything held down is released.
 - A mount usually reached the target within a few seconds, and the
@@ -386,7 +417,7 @@ reset its user, password and access tokens, though not its images.
 - USB storage over the private API: login, list, space, upload over
   `/ws`, mount, unmount and delete; what a wrong password gets (HTTP 200
   with code 1, "password incorrect"); and how a target sees a mounted
-  image, a writable removable disk, never a CD.
+  image on 1.6.0, a writable removable disk, never a CD.
 - `storage.insert`, `.eject` and `.status` through koid. A
   3.6 GB image took 16 minutes to upload, including koid hashing it on a
   worker with an SD card, about 3.3 MB/s; with koid stopped at 1.08 GB
@@ -412,6 +443,11 @@ A Linux target then read back exactly what was sent.
 Another upload of it carried on from a part left by an earlier koid, and
 again from the chunk it had got to after the connection was cut on
 purpose; that copy read back intact too.
+
+On 1.8.0 a Linux target saw an ISO and a FAT disk image each as a CD
+and as a USB stick, as asked, and what it wrote to the disk image was
+there when it mounted it again. With the CD drive locked, `storage.eject`
+and an insert were refused, and worked once it was unlocked.
 
 Not yet tried:
 

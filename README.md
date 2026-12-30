@@ -20,7 +20,7 @@ or a serial line, are meant to be supported too.
 |---|---|---|---|---|---|---|
 | [`dummy`](docs/dummy.md) | none: a pretend KVM for trying koid | yes | yes | PNG | yes | yes |
 | [`jetkvm`](docs/jetkvm.md) | JetKVM | yes | yes | PNG (koid decodes H.264) | yes, read-only | yes |
-| [`linkr`](docs/linkr.md) | Radxa Linkr | yes | yes | JPEG | yes, always writable | no |
+| [`linkr`](docs/linkr.md) | Radxa Linkr | yes | yes | JPEG | yes, always writable | yes, from firmware 1.8.0 |
 | [`nanokvm-usb`](docs/nanokvm-usb.md) | Sipeed NanoKVM-USB, plugged into koid's machine | yes | yes | JPEG | no | no |
 | [`pikvm`](docs/pikvm.md) | PiKVM, and devices running its kvmd | yes | yes | JPEG | yes | yes |
 | [`raritan-legacy`](docs/raritan-legacy.md) | first-generation Raritan Dominion KX | yes | yes | PNG | no | no |

@@ -520,8 +520,7 @@ def test_no_storage_without_a_password(backend):
 
 
 def test_storage_capability(storage_backend):
-    assert storage_backend.capabilities >= {commands.STORAGE_STICK}
-    assert commands.STORAGE_CDROM not in storage_backend.capabilities
+    assert storage_backend.capabilities >= {commands.STORAGE_STICK, commands.STORAGE_CDROM}
 
 
 def test_unreadable_password_file(tmp_path, device):
@@ -683,9 +682,87 @@ def test_insert_without_writable_is_writable_all_the_same(tmp_path, device, stor
                       "writable": True}
 
 
-def test_insert_as_a_cd_is_refused(tmp_path, storage_backend):
-    with pytest.raises(Unsupported, match="USB stick"):
+def test_insert_as_a_cd_is_refused_before_firmware_1_8(tmp_path, device, storage_backend):
+    with pytest.raises(Unsupported, match="only as a USB stick"):
         storage_backend.storage_insert(local_image(tmp_path, 100), "cdrom", False)
+    assert device.ws_messages == []
+
+
+@pytest.mark.parametrize("name, mode, extension", [
+    ("disk.img", "stick", ""), ("disk.iso", "stick", ".img"), ("disk.ISO", "stick", ".img"),
+    ("disk.iso", "cdrom", ""), ("disk.img", "cdrom", ".iso")])
+def test_the_stored_name_picks_the_drive(tmp_path, device, storage_backend, name, mode,
+                                         extension):
+    device.mass_storage = True
+    image = local_image(tmp_path, 100, name)
+    stored = stored_name(image) + extension
+    status = storage_backend.storage_insert(image, mode, False)
+    assert status == {"inserted": True, "image": stored, "mode": mode,
+                      "writable": mode == "stick"}
+    assert device.mounted == stored
+    # It is found under that name again.
+    device.ws_messages.clear()
+    storage_backend.storage_insert(image, mode, False)
+    assert device.ws_messages == []
+
+
+def test_an_iso_keeps_its_name_before_firmware_1_8(tmp_path, device, storage_backend):
+    image = local_image(tmp_path, 100, "disk.iso")
+    assert storage_backend.storage_insert(image, "stick", False) == {
+        "inserted": True, "image": stored_name(image), "mode": "stick", "writable": True}
+
+
+def test_status_of_a_cd_mounted_elsewhere(device, storage_backend):
+    device.mass_storage = True
+    device.images["other.iso"] = b"x"
+    device.mounted = "other.iso"
+    assert storage_backend.storage_status() == {
+        "inserted": True, "image": "other.iso", "mode": "cdrom", "writable": False}
+
+
+def test_a_locked_cd_says_how_to_unlock_it(tmp_path, device, storage_backend):
+    device.mass_storage = device.cd_locked = True
+    image = local_image(tmp_path, 100, "disk.iso")
+    storage_backend.storage_insert(image, "cdrom", False)
+    for take_out in (storage_backend.storage_eject, storage_backend.release):
+        with pytest.raises(BackendError, match="locked the drive.*eject -i off /dev/sr0"):
+            take_out()
+    # Still presented, so still held, and ejected once it is unlocked.
+    assert storage_backend.holding
+    device.cd_locked = False
+    storage_backend.release()
+    assert device.mounted == "" and device.images == {}
+    assert not storage_backend.holding
+
+
+def test_a_locked_cd_is_found_before_uploading_another_image(tmp_path, device,
+                                                             storage_backend):
+    device.mass_storage = device.cd_locked = True
+    device.images["other.iso"] = b"x"
+    device.mounted = "other.iso"
+    with pytest.raises(BackendError, match="locked the drive"):
+        storage_backend.storage_insert(local_image(tmp_path, 100), "stick", True)
+    assert device.ws_messages == []
+
+
+def test_a_busy_linkr_is_asked_again(tmp_path, device, storage_backend):
+    device.busy = 3
+    storage_backend.storage_insert(local_image(tmp_path, 100), "stick", True)
+    device.busy = 3
+    storage_backend.storage_eject()
+    assert device.mounted == ""
+    device.images["koid-left.img"] = b"x"
+    device.busy = 3
+    storage_backend.storage.delete("koid-left.img")
+    assert device.images == {}
+
+
+def test_a_linkr_that_stays_busy_is_given_up_on(tmp_path, device, storage_backend,
+                                                monkeypatch):
+    monkeypatch.setattr(linkr_storage, "BUSY_WAIT", 0.05)
+    device.busy = 10 ** 9
+    with pytest.raises(BackendError, match="another USB operation"):
+        storage_backend.storage_insert(local_image(tmp_path, 100), "stick", True)
 
 
 def test_insert_a_pushed_image(tmp_path, device, storage_backend, small_chunks):

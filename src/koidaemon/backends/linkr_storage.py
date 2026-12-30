@@ -53,6 +53,16 @@ END_WAIT = 600.0
 RETRIES = 5
 RETRY_WAIT = 5.0
 
+# What the Linkr says when it is doing something else with its USB device.
+# A 1.8.0 Linkr refuses about one mount, unmount or delete in twelve so,
+# for about a second.  And how long to keep asking.
+BUSY = "another USB operation is in progress"
+BUSY_WAIT = 30.0
+BUSY_INTERVAL = 2.0
+# What it says when the target has locked the drive, as Linux does with
+# any CD drive.  The Linkr has no way to force it.
+LOCKED = "prevents medium removal"
+
 # WsMessage's MessageType values, and the fields holding each request and
 # its answer.
 UPLOAD_START, UPLOAD_CHUNK, UPLOAD_END, UPLOAD_CANCEL = 8, 9, 10, 11
@@ -236,16 +246,30 @@ class LinkrStorage:
         mounted = data.get("mounted") if isinstance(data, dict) else ""
         return [image for image in (listed or []) if isinstance(image, dict)], mounted or ""
 
-    def mass_storage(self) -> bool | None:
-        """Whether the Linkr's USB device has its mass storage function,
-        without which it mounts no image; None if the Linkr cannot say.
-        Firmware 1.8.0 lets it be turned off, and says so in
-        /api/usb/status; earlier firmware has no such setting."""
+    def _usb_status(self) -> dict:
+        """What firmware 1.8.0 says about the Linkr's USB device; nothing
+        on earlier firmware, which does not have the request."""
         try:
             data = self._call("GET", "/api/usb/status")
         except BackendError:
-            return None
-        applied = data.get("applied") if isinstance(data, dict) else None
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def drives(self) -> list[dict]:
+        """The drives the target sees, as {"cdrom", "read_only", "file"}
+        and more: from firmware 1.8.0 a CD drive for .iso files and a disk
+        for .img files.  Empty if the Linkr cannot say: earlier firmware
+        has one disk, for both."""
+        observed = self._usb_status().get("observed")
+        drives = observed.get("luns") if isinstance(observed, dict) else None
+        return [drive for drive in (drives or []) if isinstance(drive, dict)]
+
+    def mass_storage(self) -> bool | None:
+        """Whether the Linkr's USB device has its mass storage function,
+        without which it mounts no image; None if the Linkr cannot say.
+        Firmware 1.8.0 lets it be turned off; earlier firmware has no such
+        setting."""
+        applied = self._usb_status().get("applied")
         functions = applied.get("functions") if isinstance(applied, dict) else None
         value = functions.get("mass_storage") if isinstance(functions, dict) else None
         return value if isinstance(value, bool) else None
@@ -253,15 +277,36 @@ class LinkrStorage:
     def free_space(self) -> int:
         return int(self._call("GET", "/api/storage/space").get("free", 0))
 
+    def _call_when_idle(self, method: str, path: str, body: dict | None = None) -> None:
+        """A request the Linkr refuses while it is busy with its USB
+        device, sent again until it is not."""
+        deadline = time.monotonic() + BUSY_WAIT
+        while True:
+            try:
+                self._call(method, path, body)
+                return
+            except BackendError as error:
+                if BUSY not in str(error) or time.monotonic() >= deadline:
+                    raise
+            time.sleep(BUSY_INTERVAL)
+
     def mount(self, name: str) -> None:
-        self._call("POST", "/api/storage/mount", {"filename": name})
+        self._call_when_idle("POST", "/api/storage/mount", {"filename": name})
 
     def unmount(self) -> None:
-        self._call("POST", "/api/storage/unmount")
+        try:
+            self._call_when_idle("POST", "/api/storage/unmount")
+        except BackendError as error:
+            if LOCKED not in str(error):
+                raise
+            raise BackendError(
+                "%s cannot take the image out, as the target has locked the drive: unmount "
+                "it on the target and, if it is a CD, unlock the drive there (on Linux, "
+                "\"eject -i off /dev/sr0\"), then try again" % self.url) from error
 
     def delete(self, name: str) -> None:
         # The web interface sends the MD5 the list gives, which is empty.
-        self._call("DELETE", "/api/storage/file", {"filename": name, "md5": ""})
+        self._call_when_idle("DELETE", "/api/storage/file", {"filename": name, "md5": ""})
 
     def device(self) -> dict:
         """The Linkr's model, serial number and firmware version, which
