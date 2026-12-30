@@ -11,13 +11,15 @@ license = { text = "MIT" }
 authors = [{ name = "Matt H", email = "code@mattface.org" }]
 requires-python = ">=3.13"
 # cryptography does the RSA step of the raritan-legacy backend's SSL 3.0
-# handshake, and Pillow converts snapshots between formats.
-dependencies = ["cryptography", "pillow"]
+# handshake, and Pillow converts snapshots between formats.  The versions
+# here are the oldest tried; tests/constraints.txt has the ones CI tests
+# with.
+dependencies = ["cryptography>=3.4.8", "pillow>=10.4"]
 
 [project.optional-dependencies]
-test = ["pytest"]
+test = ["pytest>=8"]
 # WebRTC for the jetkvm backend: big, so only installed on request.
-jetkvm = ["aiortc", "av"]
+jetkvm = ["aiortc>=1.10.1", "av>=13.1"]
 
 [project.scripts]
 koid = "koidaemon.cli:koid"
