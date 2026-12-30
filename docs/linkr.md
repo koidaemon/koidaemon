@@ -87,6 +87,12 @@ captures without a snapshot, and the last one's size may be out of date.
 Each mouse event says which buttons are held and where the pointer is, so
 koid keeps both.
 
+The five requests a second the Linkr takes would make a pointer that
+follows someone's hand jump. So when an absolute move comes within half a
+second of the last one, koid sends it as ten steps in one request, which
+take a fifth of a second: the pointer glides, and arrives that much later.
+A move on its own goes straight there.
+
 Keys held with `keyboard.down` and buttons held with `mouse.down` hold the
 KVM (see [protocol.md](protocol.md)), and so does an image koid has
 mounted. `release` lets go of the keys and buttons and ejects the image.

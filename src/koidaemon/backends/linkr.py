@@ -99,6 +99,12 @@ RATE_WINDOW = 1.0
 # up, its picture took up to 15 seconds to come.
 SCREEN_WAIT = 20.0
 SCREEN_RETRY = 1.0
+# An absolute move this many seconds or less after the last one is part of
+# a movement, so the pointer glides there in this many steps instead of
+# jumping.  The steps go in one request and take as long as the rate leaves
+# between requests.
+GLIDE_WITHIN = 0.5
+GLIDE_STEPS = round(RATE_WINDOW / RATE_REQUESTS * 1000 / EVENT_DELAY_MS)
 # How many times a request refused for coming too fast is sent again.
 RATE_RETRIES = 3
 
@@ -212,6 +218,8 @@ class LinkrBackend(Backend):
         # where the pointer is, as fractions of the screen.
         self._buttons = 0
         self._position = (0.0, 0.0)
+        # When the last absolute move ended.
+        self._moved: float | None = None
         # Where a relative mouse last left the pointer, in pixels.
         self._pixels = (0, 0)
         # Keys held down with keyboard.down, as browser key codes.
@@ -600,8 +608,7 @@ class LinkrBackend(Backend):
     def mouse_move(self, x: int, y: int) -> None:
         width, height = self._screen_size()
         if self.mouse_mode == "absolute":
-            self._position = (to_fraction(x, width), to_fraction(y, height))
-            self._control([self._mouse_event()])
+            self._absolute_move(to_fraction(x, width), to_fraction(y, height))
             return
         x = min(max(x, 0), width - 1)
         y = min(max(y, 0), height - 1)
@@ -618,6 +625,22 @@ class LinkrBackend(Backend):
                 + self._relative_moves(x, y, self.mouse_step)
         self._paced_control(events)
         self._pixels = (x, y)
+
+    def _absolute_move(self, x: float, y: float) -> None:
+        from_x, from_y = self._position
+        steps = 1
+        if self._moved is not None and time.monotonic() - self._moved <= GLIDE_WITHIN \
+                and (x, y) != self._position:
+            steps = GLIDE_STEPS
+        events = []
+        for step in range(1, steps):
+            self._position = (from_x + (x - from_x) * step / steps,
+                              from_y + (y - from_y) * step / steps)
+            events.append(self._mouse_event())
+        self._position = (x, y)
+        events.append(self._mouse_event())
+        self._paced_control(events)
+        self._moved = time.monotonic()
 
     def mouse_click(self, button: str, count: int, x: int | None, y: int | None) -> None:
         if x is not None:

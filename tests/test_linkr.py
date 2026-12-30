@@ -239,6 +239,7 @@ def test_media_keys_it_lacks_are_refused_before_any_is_pressed(device, backend):
 def test_move_takes_a_snapshot_for_the_screen_size(device, backend):
     device.screen = (1001, 501)
     backend.mouse_move(500, 500)
+    backend._moved -= 1
     backend.mouse_move(2000, -3)
     assert device.snapshots == 1
     # First a nudge, in case the target's screen is asleep.
@@ -246,6 +247,28 @@ def test_move_takes_a_snapshot_for_the_screen_size(device, backend):
                                            ["mouse_rel", 0, -1, 0, 0, 0]]
     assert device.controls[1:] == [[["mouse_abs", 0, 0.5, 1.0, 0, 0]],
                                    [["mouse_abs", 0, 1.0, 0.0, 0, 0]]]
+
+
+def test_moves_in_quick_succession_glide(device, backend, slept):
+    device.screen = (1001, 501)
+    backend.snapshot()
+    backend.mouse_move(0, 500)
+    backend.mouse_down("left")
+    device.controls.clear()
+    slept.clear()
+    backend.mouse_move(1000, 0)
+    # One request, which takes as long as the rate leaves for it.
+    [events] = device.controls
+    steps = unpaced(events)
+    assert len(steps) == 10
+    assert slept == [pytest.approx(0.2)]
+    for number, step in enumerate(steps, 1):
+        assert step == ["mouse_abs", 1, pytest.approx(number / 10),
+                        pytest.approx(1 - number / 10), 0, 0]
+    # It ends exactly where asked, and staying there takes one event.
+    assert steps[-1] == ["mouse_abs", 1, 1.0, 0.0, 0, 0]
+    backend.mouse_move(1000, 0)
+    assert device.controls[-1] == [["mouse_abs", 1, 1.0, 0.0, 0, 0]]
 
 
 def test_the_mouse_wakes_the_screen_to_learn_its_size(device, backend):
