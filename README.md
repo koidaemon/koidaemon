@@ -27,6 +27,7 @@ or a serial line, are meant to be supported too.
 | [`pikvm`](docs/pikvm.md) | PiKVM, and devices running its kvmd | yes | yes | JPEG | yes | yes |
 | [`raritan-legacy`](docs/raritan-legacy.md) | first-generation Raritan Dominion KX | yes | yes | PNG | no | no |
 | [`usb-gadget`](docs/usb-gadget.md) | a USB port of koid's machine that can be a USB device | yes | yes | no | yes | no |
+| [`v4l2`](docs/v4l2.md) | a video capture device plugged into koid's machine, such as a USB HDMI grabber | no | no | JPEG | no | no |
 
 What has been tested on real hardware so far:
 

@@ -18,10 +18,13 @@ Configuration:
     mouse_step = 16                             # optional; pixels per relative report
 
 As the storage of a target with another backend, it is only a drive, and
-only takes the first two settings (see koidaemon.backends.storage):
+only takes the first two settings (see koidaemon.backends.parts):
 
     [targets.board-b.storage]
     backend = "usb-gadget"
+
+A video table gives the target a picture, whose size then takes the place
+of width and height (see koidaemon.backends.v4l2).
 
 koid-gadget makes the gadget as root, from the same configuration; see
 koidaemon.gadget.  What is inserted is the kernel's to remember: koid asks
@@ -89,9 +92,12 @@ class USBGadgetBackend(ReportKeyboard, ReportMouse, Backend):
         self.timeout = settings.get_float("timeout", 5.0)
         # How long to wait for the target now: less during release.
         self._patience = self.timeout
-        # There is no picture to take the size from.
-        self.width = settings.get_int("width", 1920)
-        self.height = settings.get_int("height", 1080)
+        if settings.picture_size is not None:
+            self.width, self.height = settings.picture_size
+        else:
+            # There is no picture to take the size from.
+            self.width = settings.get_int("width", 1920)
+            self.height = settings.get_int("height", 1080)
         self._take_mouse_settings(settings)
         if self.width < 1 or self.height < 1:
             raise ConfigError("%s: width and height must be positive" % settings.where)

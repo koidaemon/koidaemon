@@ -22,8 +22,8 @@ per machine:
     ...
 
 Each target's other settings belong to its backend; see the backend modules.
-A storage table in a target has another backend supply its USB storage; see
-koidaemon.backends.storage:
+A storage or video table in a target has another backend supply its USB
+storage or its picture; see koidaemon.backends.parts:
 
     [targets.board-a.storage]
     backend = "usb-gadget"
@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 
 from koidaemon.backends import backend_class
 from koidaemon.backends.base import Backend, Settings
-from koidaemon.backends.storage import STORAGE, SeparateStorage
+from koidaemon.backends.parts import PARTS, PartsBackend, check_video
 from koidaemon.backends.usb_gadget import USBGadgetBackend
 from koidaemon.commands import ALL_CAPABILITIES
 from koidaemon.daemon import DEFAULT_HOLD_TIMEOUT, DEFAULT_QUEUE_TIMEOUT
@@ -135,21 +135,36 @@ def _target(name: str, table: dict, config_dir: pathlib.Path) -> Backend:
         raise ConfigError("targets.%s must be a table" % name)
 
     values = dict(table)
-    storage = values.pop("storage") if isinstance(values.get("storage"), dict) else None
-    if storage is None:
+    tables = {part: values.pop(part) for part in PARTS if isinstance(values.get(part), dict)}
+    if not tables:
         return _backend(Settings(name, values, config_dir))
-    main = _backend(Settings(name, values, config_dir,
-                             wanted=frozenset(ALL_CAPABILITIES) - STORAGE))
-    return SeparateStorage(name, main, _backend(
-        Settings(name, storage, config_dir, where="target %r: storage" % name,
-                 wanted=STORAGE)))
+
+    # Tell each what the target uses it for.
+    unused = frozenset().union(*(PARTS[part] for part in tables))
+    main = Settings(name, values, config_dir, wanted=frozenset(ALL_CAPABILITIES) - unused)
+    settings = {part: Settings(name, table, config_dir, where="target %r: %s" % (name, part),
+                               wanted=PARTS[part])
+                for part, table in tables.items()}
+    main_class = _backend_class(main)
+    classes = {part: _backend_class(settings[part]) for part in tables}
+    if "video" in tables:
+        check_video(name, main_class, classes["video"])
+
+    parts = {part: classes[part](name, settings[part]) for part in tables}
+    if "video" in parts:
+        main.picture_size = parts["video"].picture_size
+    return PartsBackend(name, main_class(name, main), parts)
 
 
 def _backend(settings: Settings) -> Backend:
+    return _backend_class(settings)(settings.target, settings)
+
+
+def _backend_class(settings: Settings) -> type[Backend]:
     name = settings.get_str("backend", None)
     if name is None:
         raise ConfigError("%s needs a backend" % settings.where)
-    return backend_class(name)(settings.target, settings)
+    return backend_class(name)
 
 
 def _check_gadgets(targets: dict[str, Backend]) -> None:

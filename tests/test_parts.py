@@ -9,7 +9,7 @@ import pytest
 from koidaemon import commands, config
 from koidaemon.backends.base import Backend
 from koidaemon.backends.dummy import DummyBackend
-from koidaemon.backends.storage import STORAGE, SeparateStorage
+from koidaemon.backends.parts import PARTS, PartsBackend
 from koidaemon.daemon import Daemon
 from koidaemon.errors import BackendError, ConfigError
 from koidaemon.uploads import LocalImage
@@ -24,10 +24,13 @@ def load(tmp_path, text):
     return config.load(path).targets
 
 
+STORAGE = PARTS["storage"]
+
+
 def make(capabilities=commands.ALL_CAPABILITIES, storage=STORAGE):
     """A target of two recording backends."""
-    return SeparateStorage("board", RecordingBackend("board", capabilities, resource="main"),
-                           RecordingBackend("board", storage, resource="storage"))
+    return PartsBackend("board", RecordingBackend("board", capabilities, resource="main"),
+                        {"storage": RecordingBackend("board", storage, resource="storage")})
 
 
 def commands_of(backend):
@@ -82,7 +85,7 @@ def test_storage_commands_go_to_the_storage():
 def test_nothing_is_left_out():
     """A new capability's methods have to be passed on."""
     for method in {method for methods in CAPABILITY_METHODS.values() for method in methods}:
-        assert getattr(SeparateStorage, method) is not getattr(Backend, method), method
+        assert getattr(PartsBackend, method) is not getattr(Backend, method), method
 
 
 def test_capabilities():
@@ -127,7 +130,7 @@ def test_release_carries_on_past_a_failure():
     storage = Held("board", STORAGE, resource="storage")
     main.error = BackendError("unplugged")
     with pytest.raises(BackendError, match="unplugged"):
-        SeparateStorage("board", main, storage).release()
+        PartsBackend("board", main, {"storage": storage}).release()
     assert commands_of(storage) == ["release"]
 
 

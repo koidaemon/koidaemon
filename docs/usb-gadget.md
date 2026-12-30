@@ -13,7 +13,7 @@ its own.
 | Media keys | no |
 | Mouse | yes: absolute pixels, or relative moves |
 | Mouse buttons | left, right, middle, back and forward |
-| Snapshot | no: a screen cannot be read over USB |
+| Snapshot | no: a screen cannot be read over USB, but [`v4l2`](v4l2.md) can add one |
 | USB storage | as a stick, read-only or writable; no CD drive, see [below](#why-there-is-no-cd-drive) |
 
 Tested so far:
@@ -147,10 +147,12 @@ read when the target finds the keyboard again. If the target was only
 asleep, it may still read it on waking and take a key to be held until the
 next keyboard command.
 
-Mouse positions are pixels of a screen of `width` x `height`, as there is no
-snapshot to take the size from. The absolute mouse sends a position as a
-fraction of the screen, so (960, 540) is the middle of a target at any
-resolution. For the relative mouse, set them to the target's resolution.
+Mouse positions are pixels of the snapshot if a [`video` table](v4l2.md)
+adds a picture. Without one, they are pixels of a screen of `width` x
+`height`; those cannot be set as well as a `video` table. The absolute mouse
+sends a position as a fraction of the screen, so its middle is the middle
+of a target at any resolution. For the relative mouse, set the size to the
+target's resolution.
 
 The keyboard says it is a boot keyboard, which firmware needs. Most firmware
 that takes a mouse only takes a relative one, for which set

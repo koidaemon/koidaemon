@@ -2,10 +2,12 @@
 #
 # SPDX-License-Identifier: MIT
 
-"""A target whose USB storage comes from another backend than the rest.
+"""A target whose USB storage or picture comes from another backend than
+the rest.
 
 A storage table in a target adds USB storage that its backend lacks, or
-replaces the backend's own:
+replaces the backend's own.  A video table adds a picture, only to a
+backend that has none:
 
     [targets.board-a]
     backend = "nanokvm-usb"
@@ -14,8 +16,15 @@ replaces the backend's own:
     [targets.board-a.storage]
     backend = "usb-gadget"
 
-SeparateStorage is not a backend to configure by name: koidaemon.config
-makes one for a target with such a table.  To the daemon it is a backend
+    [targets.board-b]
+    backend = "usb-gadget"
+
+    [targets.board-b.video]
+    backend = "v4l2"
+    ...
+
+PartsBackend is not a backend to configure by name: koidaemon.config
+makes one for a target with such tables.  To the daemon it is a backend
 like any other.
 """
 
@@ -29,31 +38,58 @@ from koidaemon.errors import BackendError, ConfigError, KoiError
 
 LOG = logging.getLogger(__name__)
 
-STORAGE = frozenset((commands.STORAGE_STICK, commands.STORAGE_CDROM))
+# The capabilities that a table of each name is for.
+PARTS = {
+    "storage": frozenset((commands.STORAGE_STICK, commands.STORAGE_CDROM)),
+    "video": frozenset((commands.SNAPSHOT,)),
+}
+INPUT = frozenset((commands.KEYBOARD, commands.MOUSE))
 
 
-class SeparateStorage(Backend):
-    # Its two devices' queues are not joined up, so neither may have
-    # another target's commands in it.
+def check_video(target: str, main: type[Backend], video: type[Backend]) -> None:
+    """Refuse a video table that would leave something unused without
+    saying so.  This goes by the classes, as a backend that is not to be
+    used may well lack settings."""
+    if not video.capabilities & PARTS["video"]:
+        raise ConfigError("target %r: %s has no picture" % (target, video.name))
+    if main.capabilities & PARTS["video"]:
+        raise ConfigError("target %r: %s has a picture of its own, which a video table "
+                          "cannot replace" % (target, main.name))
+    if video.capabilities & INPUT:
+        raise ConfigError("target %r: %s is more than a picture: make it the target's own "
+                          "backend, or use v4l2 for its capture device alone"
+                          % (target, video.name))
+
+
+class PartsBackend(Backend):
+    # Its devices' queues are not joined up, so none may have another
+    # target's commands in it.
     one_target = True
 
-    def __init__(self, target: str, main: Backend, storage: Backend) -> None:
+    def __init__(self, target: str, main: Backend, parts: dict[str, Backend]) -> None:
         super().__init__(target, None)
         self.main = main
-        self.storage = storage
-        self.name = "%s with %s storage" % (main.name, storage.name)
-        if not storage.capabilities & STORAGE:
-            raise ConfigError("target %r: %s has no USB storage" % (target, storage.name))
-        if storage.resource == main.resource:
-            # Each would have its own idea of what is held there.
-            raise ConfigError("target %r uses %s twice, for its storage and the rest"
-                              % (target, main.resource))
-        self.capabilities = main.capabilities - STORAGE | storage.capabilities & STORAGE
+        self.storage = parts.get("storage", main)
+        self.video = parts.get("video", main)
+        self.parts = parts
+        self.name = "%s with %s" % (main.name, " and ".join(
+            "%s %s" % (backend.name, part) for part, backend in parts.items()))
+        if "storage" in parts and not self.storage.capabilities & PARTS["storage"]:
+            raise ConfigError("target %r: %s has no USB storage" % (target, self.storage.name))
+        self.capabilities = main.capabilities
         self.mouse_buttons = main.mouse_buttons
+        resources = {main.resource}
+        for part, backend in parts.items():
+            if backend.resource in resources:
+                # Each would have its own idea of what is held there.
+                raise ConfigError("target %r uses %s twice" % (target, backend.resource))
+            resources.add(backend.resource)
+            self.capabilities = (self.capabilities - PARTS[part]
+                                 | backend.capabilities & PARTS[part])
 
     @property
     def backends(self) -> tuple[Backend, ...]:
-        return (self.main, self.storage)
+        return (self.main, *self.parts.values())
 
     @property
     def resource(self) -> str:
@@ -62,8 +98,9 @@ class SeparateStorage(Backend):
     def describe(self) -> dict:
         description = self.main.describe()
         description["capabilities"] = sorted(self.capabilities)
-        description["storage"] = self.storage.describe()
-        description["storage"]["capabilities"] = sorted(self.storage.capabilities & STORAGE)
+        for part, backend in self.parts.items():
+            description[part] = backend.describe()
+            description[part]["capabilities"] = sorted(backend.capabilities & PARTS[part])
         return description
 
     def close(self) -> None:
@@ -93,11 +130,19 @@ class SeparateStorage(Backend):
 
     def status(self) -> dict:
         status = _status(self.main)
-        status["storage"] = _status(self.storage)
+        if "storage" in self.parts:
+            status["storage"] = _status(self.storage)
+        if "video" in self.parts:
+            video = _status(self.video)
+            status["video"] = video.pop("video")
+            # Under capture, as for a backend with a capture device of its
+            # own, and with whether it is there.
+            capture = video.pop("capture", {})
+            status["capture"] = {**video, **capture}
         return status
 
     # ------------------------------------------------------------------
-    # Storage commands go to one backend, and all others to the other
+    # Commands, each passed to the backend it belongs to
     # ------------------------------------------------------------------
 
     def storage_insert(self, image, mode: str, writable: bool) -> dict:
@@ -110,7 +155,7 @@ class SeparateStorage(Backend):
         return self.storage.storage_status()
 
     def snapshot(self) -> Snapshot:
-        return self.main.snapshot()
+        return self.video.snapshot()
 
     def type_text(self, text: str) -> None:
         self.main.type_text(text)
@@ -148,7 +193,7 @@ class SeparateStorage(Backend):
 
 def _status(backend: Backend) -> dict:
     """A backend's status, or why there is none: one that cannot be
-    reached should not hide the other."""
+    reached should not hide the others."""
     try:
         return backend.status()
     except KoiError as error:

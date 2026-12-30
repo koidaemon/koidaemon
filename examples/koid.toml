@@ -40,10 +40,14 @@ backend = "usb-gadget"
 udc = "a600000.usb"
 
 # A board with no KVM: another USB device port of this machine is its
-# keyboard, mouse and USB drive.
+# keyboard, mouse and USB drive, and a USB HDMI grabber its screen.
 [targets.usb-gadget-a]
 backend = "usb-gadget"
 udc = "a800000.usb"
+
+[targets.usb-gadget-a.video]
+backend = "v4l2"
+device = "/dev/v4l/by-id/usb-MACROSILICON_USB3_Video_ZZZZZZZZ-video-index0"
 
 # A board behind a PiKVM.
 [targets.pikvm-a]

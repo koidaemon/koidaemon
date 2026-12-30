@@ -59,6 +59,9 @@ class Settings:
         # another backend may supply the target's storage, or this one
         # nothing else.  Most backends need not care.
         self.wanted = wanted
+        # The size of the picture another backend supplies, if one does and
+        # it is known.
+        self.picture_size: tuple[int, int] | None = None
         # How errors name where the settings came from.
         self.where = where or "target %r" % target
         self._values = dict(values)
@@ -130,6 +133,9 @@ class Backend:
     # Whether the device can only ever be wired to one target, so that a
     # second target naming it is a mistake.
     one_target = False
+    # The width and height of its snapshots, if known beforehand, for the
+    # mouse of a target that has its picture from this backend.
+    picture_size: tuple[int, int] | None = None
 
     def __init__(self, target: str, settings: Settings) -> None:
         self.target = target
@@ -142,7 +148,7 @@ class Backend:
     @property
     def backends(self) -> tuple[Backend, ...]:
         """The backends the target uses: just this one, unless its storage
-        comes from another (see koidaemon.backends.storage)."""
+        or picture comes from another (see koidaemon.backends.parts)."""
         return (self,)
 
     def describe(self) -> dict:

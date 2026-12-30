@@ -11,12 +11,13 @@ import pytest
 
 from koidaemon import commands, config, gadget
 from koidaemon.backends.base import Settings
-from koidaemon.backends.storage import STORAGE
+from koidaemon.backends.parts import PARTS
 from koidaemon.backends.usb_gadget import USBGadgetBackend
 from koidaemon.daemon import Daemon
 from koidaemon.errors import BackendError, ConfigError, InvalidRequest
 from koidaemon.uploads import LocalImage, PushedImage, UploadError
 
+STORAGE = PARTS["storage"]
 NOTHING = {"inserted": False, "image": None, "mode": "stick", "writable": False}
 
 

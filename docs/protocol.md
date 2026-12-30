@@ -107,7 +107,8 @@ No target and no arguments. Returns the targets koid knows:
 ```
 
 A target with [storage from another backend](storage.md) has the same for
-that under `storage`.
+that under `storage`, and one with [its picture from another](v4l2.md) under
+`video`.
 
 ### info
 
@@ -134,7 +135,7 @@ connecting. Backends may add fields of their own (raritan-legacy adds
 `port_name`; pikvm adds `hid`, and on a switch `port`, and `active` for
 whether the switch is on it, giving no video when not). A target with
 [storage from another backend](storage.md) has that backend's status under
-`storage`.
+`storage`, and one with [its picture from another](v4l2.md) under `capture`.
 
 For a target that shares its KVM, `kvm` says who holds it, for how many
 seconds, and how many commands are waiting:
