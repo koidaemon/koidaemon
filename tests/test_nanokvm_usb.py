@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from koidaemon import keys
+from koidaemon import capture, keys
 from koidaemon.backends import nanokvm_usb
 from koidaemon.backends.base import Settings
 from koidaemon.backends.reports import MOUSE_STEP, to_mouse_range
@@ -532,7 +532,7 @@ def test_snapshot(tmp_path, gst):
     snapshot = backend.snapshot()
     assert snapshot.format == "jpeg"
     # The last frame is kept.
-    last = nanokvm_usb.SNAPSHOT_FRAMES - 1
+    last = capture.SNAPSHOT_FRAMES - 1
     assert snapshot.data == make_jpeg(800 + last, 600)
     assert (snapshot.width, snapshot.height) == (800 + last, 600)
 

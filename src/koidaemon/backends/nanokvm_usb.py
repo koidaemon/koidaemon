@@ -34,18 +34,15 @@ from __future__ import annotations
 
 import logging
 import os
-import pathlib
 import select
-import subprocess
-import tempfile
 import termios
 import time
 
 from koidaemon import commands
 from koidaemon.backends.base import Backend, Settings, Snapshot
 from koidaemon.backends.reports import ReportKeyboard, ReportMouse
+from koidaemon.capture import V4L2Capture
 from koidaemon.errors import BackendError, ConfigError, Unsupported
-from koidaemon.images import jpeg_size
 
 LOG = logging.getLogger(__name__)
 
@@ -120,10 +117,6 @@ MOUSE_MAX = 4095
 # Q8B missed some key presses with less than 50 ms between reports.
 KEY_INTERVAL = 0.05
 
-# The MS2130's first frames after it is opened can be dark or torn, so
-# this many are captured and the last kept.
-SNAPSHOT_FRAMES = 5
-
 
 def checksum(data: bytes) -> int:
     return sum(data) & 0xFF
@@ -164,16 +157,13 @@ class NanoKVMUSBBackend(ReportKeyboard, ReportMouse, Backend):
     def __init__(self, target: str, settings: Settings) -> None:
         super().__init__(target, settings)
         self.serial = settings.get_path("serial")
-        self.video = settings.get_path("video")
-        self.width = settings.get_int("width", 1920)
-        self.height = settings.get_int("height", 1080)
         self.timeout = settings.get_float("timeout", 10.0)
+        self.capture = V4L2Capture(settings, "video", self.timeout)
+        # Mouse positions are pixels of the snapshot.
+        self.width, self.height = self.capture.width, self.capture.height
         self.key_interval = settings.get_float("key_interval", KEY_INTERVAL)
-        self.gst_launch = settings.get_str("gst_launch", "gst-launch-1.0")
         self._take_mouse_settings(settings)
         settings.finish()
-        if self.width < 1 or self.height < 1:
-            raise ConfigError("target %r: width and height must be positive" % target)
         if self.key_interval < 0:
             raise ConfigError("target %r: key_interval cannot be negative" % target)
 
@@ -190,7 +180,7 @@ class NanoKVMUSBBackend(ReportKeyboard, ReportMouse, Backend):
     def describe(self) -> dict:
         description = super().describe()
         description["serial"] = str(self.serial)
-        description["video"] = str(self.video)
+        description["video"] = str(self.capture.device)
         description["mouse"] = self.mouse_mode
         return description
 
@@ -349,7 +339,7 @@ class NanoKVMUSBBackend(ReportKeyboard, ReportMouse, Backend):
             # capturing a frame, so the video is unknown; capture is the
             # size koid asks it for.
             "video": None,
-            "capture": {"width": self.width, "height": self.height},
+            "capture": self.capture.status(),
             "chip": self._chip_config(),
         }
 
@@ -402,39 +392,7 @@ class NanoKVMUSBBackend(ReportKeyboard, ReportMouse, Backend):
                     raise BackendError("the NanoKVM-USB did not come back after its reset")
 
     def snapshot(self) -> Snapshot:
-        if not os.access(self.video, os.F_OK):
-            raise BackendError("%s does not exist" % self.video)
-        if not os.access(self.video, os.R_OK | os.W_OK):
-            raise BackendError("cannot open %s: permission denied (is koid in the "
-                               "group that owns it, often video?)" % self.video)
-        with tempfile.TemporaryDirectory(prefix="koid-") as directory:
-            command = [
-                self.gst_launch, "-q",
-                "v4l2src", "device=%s" % self.video, "num-buffers=%d" % SNAPSHOT_FRAMES,
-                "!", "image/jpeg,width=%d,height=%d" % (self.width, self.height),
-                "!", "multifilesink", "location=%s" % os.path.join(directory, "frame-%05d.jpg"),
-            ]
-            try:
-                result = subprocess.run(command, stdin=subprocess.DEVNULL,
-                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                        timeout=self.timeout)
-            except FileNotFoundError as error:
-                raise BackendError("cannot run %s: is GStreamer installed?"
-                                   % self.gst_launch) from error
-            except subprocess.TimeoutExpired as error:
-                raise BackendError("GStreamer took more than %g seconds to capture %s"
-                                   % (self.timeout, self.video)) from error
-            frames = sorted(pathlib.Path(directory).glob("frame-*.jpg"))
-            frames = [frame for frame in frames if frame.stat().st_size]
-            if result.returncode != 0 or not frames:
-                output = result.stdout.decode("utf-8", "replace").strip()
-                raise BackendError("cannot capture %s: %s"
-                                   % (self.video, output or "GStreamer wrote no frame"))
-            data = frames[-1].read_bytes()
-        size = jpeg_size(data)
-        if size is None:
-            return Snapshot("jpeg", data)
-        return Snapshot("jpeg", data, size[0], size[1])
+        return self.capture.snapshot()
 
     # ------------------------------------------------------------------
     # Keyboard
