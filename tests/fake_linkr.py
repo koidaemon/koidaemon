@@ -67,6 +67,17 @@ class FakeLinkr:
         # Seconds to wait before answering each chunk.
         self.chunk_delay = 0.0
         self.stall_at_end = False
+        # Ping the client before answering this chunk, or once every chunk
+        # is in, and answer only once it has answered.  As a real Linkr
+        # does at its next ping, drop a client that did not, here after
+        # ping_wait seconds.
+        self.ping_at_chunk: int | None = None
+        self.ping_at_end = False
+        self.ping_wait = 1.0
+        # Expire the token just before the ping.
+        self.expire_at_ping = False
+        # The pongs that came with a good token, decoded.
+        self.pongs: list[dict] = []
         # Whether the USB device has mass storage, as firmware 1.8.0 says
         # in /api/usb/status; None for earlier firmware, which does not
         # have it.
@@ -272,8 +283,7 @@ class FakeLinkr:
             self.ws_messages.append({"type": kind, "token": message.get(proto.TOKEN, b"").decode(),
                                      "request": request})
             if message.get(proto.TOKEN, b"").decode() not in self.jwts:
-                self._reply(handler, {proto.MESSAGE_TYPE: kind, proto.MESSAGE_CODE: 403,
-                                      proto.MESSAGE: "token expired"})
+                self._no_permission(handler)
                 continue
             name = request.get(2, b"").decode()
             md5 = request.get(3, b"").decode()
@@ -291,6 +301,10 @@ class FakeLinkr:
                     if self.chatty:
                         self._chatter(handler)
                     continue
+                if index == self.ping_at_chunk:
+                    self.ping_at_chunk = None
+                    if not self._ping(handler):
+                        return
                 # Not time.sleep(), which the tests replace.
                 threading.Event().wait(self.chunk_delay)
                 self.partial[name][index] = request.get(5, b"")
@@ -302,6 +316,10 @@ class FakeLinkr:
             elif kind == proto.UPLOAD_END:
                 if self.stall_at_end:
                     continue
+                if self.ping_at_end:
+                    self.ping_at_end = False
+                    if not self._ping(handler):
+                        return
                 parts = self.partial.pop(name)
                 data = b"".join(parts[index] for index in sorted(parts))
                 if hashlib.md5(data).hexdigest() != md5:
@@ -310,6 +328,33 @@ class FakeLinkr:
                     continue
                 self.images[name] = data
                 self._answer(handler, kind, answer_field, [(2, md5)])
+
+    def _ping(self, handler) -> bool:
+        """Ping the client and wait for its pong: whether one came."""
+        if self.expire_at_ping:
+            self.expire_at_ping = False
+            self.expire_tokens()
+        self._reply(handler, {proto.PING_FIELD: proto.encode([(1, "ping")])})
+        handler.connection.settimeout(self.ping_wait)
+        try:
+            _opcode, payload = websocket.read_frame(handler.rfile)
+        except (OSError, websocket.WebSocketError):
+            return False
+        handler.connection.settimeout(None)
+        message = proto.decode(payload)
+        if message.get(proto.TOKEN, b"").decode() not in self.jwts:
+            self._no_permission(handler)
+            return False
+        if message.get(proto.MESSAGE_TYPE) != proto.PONG:
+            return False
+        self.pongs.append(message)
+        # A 1.8.0 Linkr says nothing here, but koid must cope if one does.
+        self._reply(handler, {proto.MESSAGE_TYPE: proto.PONG, proto.MESSAGE: "success"})
+        return True
+
+    def _no_permission(self, handler) -> None:
+        # A real Linkr leaves out the MessageType.
+        self._reply(handler, {proto.MESSAGE_CODE: 403, proto.MESSAGE: "no permission"})
 
     def _chatter(self, handler) -> None:
         try:

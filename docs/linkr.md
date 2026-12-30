@@ -326,8 +326,16 @@ Every answer has `Message` (field 4) `success` when it worked.
 An answer with `MessageCode` 1 and `Message` `no_space` means the Linkr
 is full; `MessageCode` 403 means the token has expired.
 
-A 4 MiB upload, two chunks, went through without koid sending the web
-page's periodic ping messages.
+Once a minute the Linkr sends a `Ping` (type 0, field 5, holding the text
+`ping` in its field 1), whether or not an upload is going on. If it has
+no answer by the next one it closes the connection, without a close
+frame, so uploads used to break off after about 100 seconds. The answer
+is a `pong` (type 888) with the JWT in `Token` and the ping's text in
+field 1 of field 6. A 1.8.0 Linkr refuses one without the JWT, with
+`MessageCode` 403, `Message` `no permission` and no `MessageType`, and it
+does not count; it takes one with the JWT without a word. koid answers
+each ping as it comes, whatever the upload is waiting for. The web page also sends a `Ping` of its own every minute;
+koid does not.
 
 ## Tested on hardware
 
@@ -394,6 +402,10 @@ the image's files; eject and release deleted koid's image each time.
 Mass storage had to be turned on first (see [USB storage](#usb-storage)).
 Each relative move passed GNOME's top-left hot corner, which opened its
 overview, and pointer acceleration put the pointer elsewhere than asked.
+
+Also on 1.8.0, a 1 GB ISO went up through koid on one connection in three
+and a half minutes, about 5 MB/s, with three pings answered on the way.
+A Linux target then read back exactly what was sent.
 
 Not yet tried:
 

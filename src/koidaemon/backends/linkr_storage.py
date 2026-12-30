@@ -59,9 +59,14 @@ FIELDS = {
 }
 # WsMessage fields.
 MESSAGE_TYPE, TOKEN, MESSAGE_CODE, MESSAGE = 1, 2, 3, 4
+# The Linkr's Ping and the answer it wants, and the WsMessage field each
+# is in.  Both hold a short text in field 1.
+PING, PONG = 0, 888
+PING_FIELD, PONG_FIELD = 5, 6
 # FileUploadType: a virtual disk image (rather than a firmware update).
 VIRTUAL_DISK = 0
-# An answer's MessageCode when the token has expired.
+# An answer's MessageCode when the token has expired.  It comes without a
+# MessageType, so it does not say which message was refused.
 CODE_EXPIRED = 403
 
 
@@ -296,13 +301,10 @@ class LinkrStorage:
     def _send(self, contents: BinaryIO, name: str, size: int, md5: str,
               report: Callable[[int], None]) -> None:
         chunks = max(1, -(-size // CHUNK_SIZE))
-        url = self.url.replace("http", "ws", 1) + "/ws"
         LOG.info("uploading %s (%d bytes) to %s", name, size, self.url)
         progress = _Progress(size, chunks)
         try:
-            with WebSocket(url, tls=self._tls, timeout=self.timeout,
-                           keep_messages=True) as socket:
-                upload = _Upload(socket, self._jwt_or_login(), self.url, self.timeout)
+            with _Upload(self.url, self._jwt_or_login(), self._tls, self.timeout) as upload:
                 start = upload.ask(UPLOAD_START, [(1, VIRTUAL_DISK), (2, name), (3, md5),
                                                   (4, size), (5, chunks)])
                 index = int(start.get(3, 0))
@@ -387,13 +389,45 @@ class _Expired(Exception):
 
 
 class _Upload:
-    """Requests and answers over the Linkr's WebSocket."""
+    """Requests and answers over the Linkr's WebSocket, open inside a with
+    block."""
 
-    def __init__(self, socket: WebSocket, jwt: str, url: str, timeout: float) -> None:
-        self.socket = socket
-        self.jwt = jwt
+    def __init__(self, url: str, jwt: str, tls, timeout: float) -> None:
         self.url = url
+        self.jwt = jwt
         self.timeout = timeout
+        self.socket = WebSocket(url.replace("http", "ws", 1) + "/ws", tls=tls, timeout=timeout,
+                                on_message=self._answer_ping, keep_messages=True)
+
+    def __enter__(self) -> "_Upload":
+        self.socket.open()
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.socket.close()
+
+    def _answer_ping(self, message: str | bytes) -> None:
+        """Answer the Linkr's Ping, which it sends once a minute, closing
+        the connection at the next one if there was no answer.  Called from
+        the WebSocket's reader thread, so whatever the upload is waiting
+        for."""
+        if isinstance(message, str):
+            return
+        try:
+            fields = decode(message)
+            ping = fields.get(PING_FIELD)
+            if fields.get(MESSAGE_TYPE, 0) != PING or not isinstance(ping, bytes):
+                return
+            text = decode(ping).get(1, b"")
+        except ValueError:
+            # ask() reports a message koid cannot read.
+            return
+        try:
+            self.socket.send_binary(encode([(MESSAGE_TYPE, PONG), (TOKEN, self.jwt),
+                                            (PONG_FIELD, encode([(1, text)]))]))
+        except WebSocketError:
+            # The connection has gone, which ask() finds out too.
+            LOG.debug("%s: could not answer a ping", self.url)
 
     def ask(self, kind: int, fields: list, timeout: float | None = None) -> dict:
         """Send one request and return the fields of the Linkr's answer,
@@ -424,7 +458,8 @@ class _Upload:
             if code == CODE_EXPIRED:
                 raise _Expired()
             if answer.get(MESSAGE_TYPE, 0) != kind:
-                # Something else the Linkr says, such as Wi-Fi news.
+                # Something else the Linkr says, such as Wi-Fi news, a ping
+                # or its answer to a pong.
                 continue
             text = answer.get(MESSAGE, b"")
             text = text.decode("utf-8", "replace") if isinstance(text, bytes) else ""

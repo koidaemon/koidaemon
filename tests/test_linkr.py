@@ -797,6 +797,39 @@ def test_an_upload_that_stalls_once_every_chunk_is_in(tmp_path, device, impatien
         impatient_backend.storage_insert(local_image(tmp_path, 4500), "stick", True)
 
 
+def test_a_ping_is_answered_while_waiting_for_a_chunk(tmp_path, device, storage_backend,
+                                                      small_chunks):
+    device.ping_at_chunk = 2
+    image = local_image(tmp_path, 4500)
+    storage_backend.storage_insert(image, "stick", True)
+    assert device.images[stored_name(image)] == image.path.read_bytes()
+    assert device.pongs == [{linkr_storage.MESSAGE_TYPE: linkr_storage.PONG,
+                             linkr_storage.TOKEN: b"jwt-1",
+                             linkr_storage.PONG_FIELD: linkr_storage.encode([(1, "ping")])}]
+    # The Linkr's answer to the pong was not taken for the chunk's.
+    chunks = [m["request"].get(4, 0) for m in device.ws_messages
+              if m["type"] == linkr_storage.UPLOAD_CHUNK]
+    assert chunks == [0, 1, 2, 3, 4]
+
+
+def test_a_ping_is_answered_while_the_linkr_checks_the_image(tmp_path, device, storage_backend,
+                                                             small_chunks):
+    device.ping_at_end = True
+    image = local_image(tmp_path, 2500)
+    storage_backend.storage_insert(image, "stick", True)
+    assert device.images[stored_name(image)] == image.path.read_bytes()
+    assert len(device.pongs) == 1
+
+
+def test_a_refused_pong_logs_in_again(tmp_path, device, storage_backend, small_chunks):
+    device.ping_at_chunk = 2
+    device.expire_at_ping = True
+    image = local_image(tmp_path, 4500)
+    storage_backend.storage_insert(image, "stick", True)
+    assert device.images[stored_name(image)] == image.path.read_bytes()
+    assert device.logins == 2
+
+
 def test_login_again_when_the_token_expires(device, storage_backend):
     storage_backend.storage_status()
     device.expire_tokens()
