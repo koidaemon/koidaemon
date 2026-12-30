@@ -354,7 +354,9 @@ Every answer has `Message` (field 4) `success` when it worked.
    index and up to 2 MiB of data. Each answer (field 23) gives the next
    chunk index wanted.
 3. `UploadFileEnd` (type 10, field 24) once every chunk is sent. The
-   Linkr then checks the MD5, which takes a while for large files.
+   Linkr then checks the MD5, which takes a while for large files. About
+   one time in twelve a 1.8.0 Linkr answers "upload file end failed", and
+   succeeds when asked again a second later; koid asks up to five times.
 4. `UploadFileCancel` (type 11, field 26) gives up.
 
 An answer with `MessageCode` 1 and `Message` `no_space` means the Linkr

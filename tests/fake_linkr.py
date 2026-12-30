@@ -84,6 +84,8 @@ class FakeLinkr:
         self.drop_after_end = False
         # The pongs that came with a good token, decoded.
         self.pongs: list[dict] = []
+        # How many times to fail to finish an upload that has every chunk.
+        self.fail_end = 0
         # Whether the USB device has mass storage, as firmware 1.8.0 says
         # in /api/usb/status; None for earlier firmware, which does not
         # have it.  With it, .iso files go in a CD drive of their own.
@@ -351,6 +353,11 @@ class FakeLinkr:
                     self.ping_at_end = False
                     if not self._ping(handler):
                         return
+                if self.fail_end:
+                    self.fail_end -= 1
+                    self._reply(handler, {proto.MESSAGE_TYPE: kind, proto.MESSAGE_CODE: 1,
+                                          proto.MESSAGE: "upload file end failed"})
+                    continue
                 if self.drop_before_end:
                     self.drop_before_end = False
                     return

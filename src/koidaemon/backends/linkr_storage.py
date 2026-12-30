@@ -53,6 +53,13 @@ END_WAIT = 600.0
 RETRIES = 5
 RETRY_WAIT = 5.0
 
+# What the Linkr says when it cannot finish an upload.  A 1.8.0 Linkr does
+# about one time in twelve, and can when asked again a second later.  How
+# many times to ask, and how long to wait in between.
+END_FAILED = "upload file end failed"
+END_TRIES = 5
+END_INTERVAL = 2.0
+
 # What the Linkr says when it is doing something else with its USB device.
 # A 1.8.0 Linkr refuses about one mount, unmount or delete in twelve so,
 # for about a second.  And how long to keep asking.
@@ -416,8 +423,21 @@ class LinkrStorage:
                 index = following
                 progress.advance(index)
                 report(index * CHUNK_SIZE)
-            upload.ask(UPLOAD_END, [(1, VIRTUAL_DISK), (2, name), (3, md5)],
-                       timeout=max(self.timeout, END_WAIT))
+            self._finish(upload, name, md5)
+
+    def _finish(self, upload: _Upload, name: str, md5: str) -> None:
+        """Have the Linkr check an image it has every chunk of, and list
+        it under its own name."""
+        for tries_left in reversed(range(END_TRIES)):
+            try:
+                upload.ask(UPLOAD_END, [(1, VIRTUAL_DISK), (2, name), (3, md5)],
+                           timeout=max(self.timeout, END_WAIT))
+                return
+            except BackendError as error:
+                if END_FAILED not in str(error) or not tries_left:
+                    raise
+            LOG.info("%s: could not finish the upload of %s; asking again", self.url, name)
+            time.sleep(END_INTERVAL)
 
     def _space_left(self) -> str:
         """How much space the Linkr says it has, for an error message."""

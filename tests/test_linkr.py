@@ -992,6 +992,22 @@ def test_a_drop_once_the_linkr_has_checked_the_image(tmp_path, device, storage_b
     assert device.mounted == stored_name(image)
 
 
+def test_an_upload_the_linkr_cannot_finish_at_first(tmp_path, device, storage_backend,
+                                                    small_chunks):
+    device.fail_end = linkr_storage.END_TRIES - 1
+    image = local_image(tmp_path, 2500)
+    storage_backend.storage_insert(image, "stick", True)
+    assert device.images[stored_name(image)] == image.path.read_bytes()
+    assert sent_chunks(device) == [0, 1, 2]
+
+
+def test_an_upload_the_linkr_never_finishes(tmp_path, device, storage_backend, small_chunks):
+    device.fail_end = 100
+    with pytest.raises(BackendError, match="upload file end failed"):
+        storage_backend.storage_insert(local_image(tmp_path, 2500), "stick", True)
+    assert device.fail_end == 100 - linkr_storage.END_TRIES
+
+
 def test_login_again_when_the_token_expires(device, storage_backend):
     storage_backend.storage_status()
     device.expire_tokens()
