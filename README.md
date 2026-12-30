@@ -95,6 +95,10 @@ configuration. Relative paths are relative to the configuration file. Each
 backend's settings are described in its page under [docs](docs/), and
 [examples/koid.toml](examples/koid.toml) is a starting point.
 
+A target's USB storage can come from another backend than the rest, for
+example to give a USB drive to a target whose KVM has none; see
+[docs/storage.md](docs/storage.md).
+
 `koid --check` reads the configuration and lists the targets without
 starting.
 

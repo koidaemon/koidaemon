@@ -26,6 +26,9 @@ Targets naming the same `device` share it, as the ports of a switch do:
 while one holds keys or buttons down, or has an image inserted, the
 others' commands wait. Without `device`, each target has its own.
 
+A dummy can also be the [storage](storage.md) of another backend's target,
+given a `device` that nothing else uses.
+
 ## Behaviour
 
 - `status` always says online, with the configured size as the video.

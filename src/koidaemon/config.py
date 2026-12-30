@@ -22,6 +22,12 @@ per machine:
     ...
 
 Each target's other settings belong to its backend; see the backend modules.
+A storage table in a target has another backend supply its USB storage; see
+koidaemon.backends.storage:
+
+    [targets.board-a.storage]
+    backend = "usb-gadget"
+
 Relative paths are relative to the configuration file.
 """
 
@@ -34,6 +40,7 @@ from dataclasses import dataclass, field
 
 from koidaemon.backends import backend_class
 from koidaemon.backends.base import Backend, Settings
+from koidaemon.backends.storage import SeparateStorage
 from koidaemon.daemon import DEFAULT_HOLD_TIMEOUT, DEFAULT_QUEUE_TIMEOUT
 from koidaemon.errors import ConfigError
 
@@ -126,10 +133,33 @@ def _target(name: str, table: dict, config_dir: pathlib.Path) -> Backend:
         raise ConfigError("targets.%s must be a table" % name)
 
     values = dict(table)
-    if "backend" not in values:
-        raise ConfigError("target %r needs a backend" % name)
-    cls = backend_class(values.pop("backend"))
-    return cls(name, Settings(name, values, config_dir))
+    storage = values.pop("storage") if isinstance(values.get("storage"), dict) else None
+    main = _backend(Settings(name, values, config_dir))
+    if storage is None:
+        return main
+    return SeparateStorage(name, main, _backend(
+        Settings(name, storage, config_dir, where="target %r: storage" % name)))
+
+
+def _backend(settings: Settings) -> Backend:
+    name = settings.get_str("backend", None)
+    if name is None:
+        raise ConfigError("%s needs a backend" % settings.where)
+    return backend_class(name)(settings.target, settings)
+
+
+def _check_sharing(targets: dict[str, Backend]) -> None:
+    """Refuse targets that share a device they cannot take turns on."""
+    users: dict[str, str] = {}
+    for name, target in targets.items():
+        for resource in (backend.resource for backend in target.backends):
+            other = users.setdefault(resource, name)
+            if other == name:
+                continue
+            for sharer in (target, targets[other]):
+                if sharer.one_target:
+                    raise ConfigError("targets %r and %r both use %s, but %s serves one "
+                                      "target only" % (other, name, resource, sharer.name))
 
 
 def load(path: pathlib.Path) -> Config:
@@ -156,4 +186,5 @@ def load(path: pathlib.Path) -> Config:
 
     for name, table in targets.items():
         config.targets[name] = _target(name, table, config_dir)
+    _check_sharing(config.targets)
     return config

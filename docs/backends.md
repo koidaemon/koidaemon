@@ -63,6 +63,11 @@ device, such as the ports of a switch, the same one.
   is true, so a backend without `holding` leaves held keys and inserted
   images behind.
 
+A target's USB storage can come from another backend than the rest; see
+[storage.md](storage.md). `koidaemon.backends.storage` passes each command
+to the right one, so neither backend need know. Set `one_target` if a
+device can only be wired to one target, for koid to refuse a second.
+
 ### status
 
 `status` is polled, so keep it cheap: no new sessions or logins, nothing
