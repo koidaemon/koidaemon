@@ -41,6 +41,7 @@ from dataclasses import dataclass, field
 from koidaemon.backends import backend_class
 from koidaemon.backends.base import Backend, Settings
 from koidaemon.backends.storage import SeparateStorage
+from koidaemon.backends.usb_gadget import USBGadgetBackend
 from koidaemon.daemon import DEFAULT_HOLD_TIMEOUT, DEFAULT_QUEUE_TIMEOUT
 from koidaemon.errors import ConfigError
 
@@ -148,6 +149,26 @@ def _backend(settings: Settings) -> Backend:
     return backend_class(name)(settings.target, settings)
 
 
+def _check_gadgets(targets: dict[str, Backend]) -> None:
+    """Refuse USB gadgets that would get in each other's way, which their
+    resources alone do not show."""
+    users: dict[str, USBGadgetBackend] = {}
+    for name, target in targets.items():
+        for backend in target.backends:
+            if not isinstance(backend, USBGadgetBackend):
+                continue
+            if name in users:
+                # A gadget is named after its target.
+                raise ConfigError("target %r uses %s twice: a target has one USB gadget"
+                                  % (name, backend.name))
+            users[name] = backend
+    for name, backend in users.items():
+        if len(users) > 1 and backend.udc is None:
+            # It might be given the controller another one names.
+            raise ConfigError("target %r: %s needs udc, as targets %s all use USB gadgets"
+                              % (name, backend.name, ", ".join(map(repr, users))))
+
+
 def _check_sharing(targets: dict[str, Backend]) -> None:
     """Refuse targets that share a device they cannot take turns on."""
     users: dict[str, str] = {}
@@ -186,5 +207,6 @@ def load(path: pathlib.Path) -> Config:
 
     for name, table in targets.items():
         config.targets[name] = _target(name, table, config_dir)
+    _check_gadgets(config.targets)
     _check_sharing(config.targets)
     return config

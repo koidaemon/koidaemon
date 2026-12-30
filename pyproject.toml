@@ -22,6 +22,7 @@ jetkvm = ["aiortc", "av"]
 [project.scripts]
 koid = "koidaemon.cli:koid"
 koictl = "koidaemon.cli:koictl"
+koid-gadget = "koidaemon.cli:koid_gadget"
 
 [tool.setuptools.packages.find]
 where = ["src"]

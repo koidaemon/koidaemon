@@ -9,6 +9,8 @@ that needs to type into a machine it cannot otherwise reach.
   passwords, and runs commands one at a time per device.
 - **`koictl`** is the command line client; `koidaemon.client` is the same
   for Python.
+- **`koid-gadget`** sets up koid's machine as a USB drive, as root, for the
+  [`usb-gadget`](docs/usb-gadget.md) backend. Nothing else needs it.
 
 The name is short for **K**VM **o**ver **I**P, and is said *koi*, like
 the fish. Despite the name, KVMs reached in other ways, such as over USB
@@ -23,6 +25,7 @@ or a serial line, are meant to be supported too.
 | [`nanokvm-usb`](docs/nanokvm-usb.md) | Sipeed NanoKVM-USB, plugged into koid's machine | yes | yes | JPEG | no | no |
 | [`pikvm`](docs/pikvm.md) | PiKVM, and devices running its kvmd | yes | yes | JPEG | yes | yes |
 | [`raritan-legacy`](docs/raritan-legacy.md) | first-generation Raritan Dominion KX | yes | yes | PNG | no | no |
+| [`usb-gadget`](docs/usb-gadget.md) | a USB port of koid's machine that can be a USB device | no | no | no | yes | no |
 
 What has been tested on real hardware so far:
 

@@ -6,15 +6,15 @@ none, or in place of its own, if that proves unreliable, say, or to try
 another.
 
 ```toml
+# Any backend can be here; this one has no USB storage of its own.
 [targets.board-a]
-backend = "pikvm"
-url = "https://192.0.2.20"
-password_file = "pikvm.secret"
+backend = "nanokvm-usb"
+serial = "/dev/serial/by-id/usb-1a86_USB_Single_Serial_XXXX-if00"
+video = "/dev/v4l/by-id/usb-MACROSILICON_USB3_Video_XXXX-video-index0"
 
-# The storage commands go to this backend instead.
+# The storage commands go to this backend.
 [targets.board-a.storage]
-backend = "dummy"
-device = "pretend-drive"
+backend = "usb-gadget"
 ```
 
 The table takes the backend's settings, as a target's would. Only the

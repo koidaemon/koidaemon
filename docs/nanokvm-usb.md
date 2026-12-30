@@ -52,6 +52,10 @@ mouse_step = 16                    # optional; pixels per relative report, 1 to 
 gst_launch = "gst-launch-1.0"      # optional; GStreamer's command
 ```
 
+The NanoKVM-USB has no USB storage, which a `storage` table can
+[add](storage.md): from [usb-gadget](usb-gadget.md), if koid's machine has a
+USB device port.
+
 The NanoKVM-USB shows up as two USB devices: a QinHeng serial port
 (`1a86:55d3`) and a MacroSilicon MS2130 capture device (`345f:2131`).
 Name them by their `/dev/serial/by-id/` and `/dev/v4l/by-id/` links, which
