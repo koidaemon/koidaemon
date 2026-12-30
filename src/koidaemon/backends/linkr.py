@@ -520,7 +520,10 @@ class LinkrBackend(Backend):
 
     def _replugged(self) -> None:
         """Mounting or unmounting re-plugs the Linkr's whole USB device, so
-        the target lets go of any key or button held."""
+        the target lets go of any key or button held.  Not from firmware
+        1.8.0, which always has its drives plugged in."""
+        if self._storage().drives():
+            return
         self._held_keys.clear()
         self._buttons = 0
 

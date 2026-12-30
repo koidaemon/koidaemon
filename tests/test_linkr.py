@@ -647,6 +647,17 @@ def test_mounting_lets_go_of_what_was_held(tmp_path, device, storage_backend):
     assert not storage_backend.holding
 
 
+def test_mounting_leaves_keys_held_from_firmware_1_8(tmp_path, device, storage_backend):
+    device.mass_storage = True
+    storage_backend.key_down(keys.usage_for_name("shift"))
+    storage_backend.storage_insert(local_image(tmp_path, 100), "stick", True)
+    storage_backend.storage_eject()
+    assert storage_backend.holding
+    device.controls.clear()
+    storage_backend.release()
+    assert unpaced(device.controls[0]) == [["keyboard", "ShiftLeft", False]]
+
+
 def test_an_image_unmounted_elsewhere_is_no_longer_held(tmp_path, device, storage_backend):
     storage_backend.storage_insert(local_image(tmp_path, 100), "stick", True)
     device.mounted = ""

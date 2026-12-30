@@ -251,7 +251,7 @@ Before firmware 1.8.0, mounting and unmounting re-plug the Linkr's whole
 USB device, keyboard and mouse included, so the target sees them disconnect for a couple of
 seconds, and anything held with `keyboard.down` or `mouse.down` is let
 go; koid then counts them as released. Firmware 1.8.0 leaves the USB
-device plugged in. koid does not mount again an image
+device plugged in, and what is held stays held. koid does not mount again an image
 that is already mounted.
 
 ## The Linkr's private API
