@@ -10,6 +10,7 @@ import pytest
 from koidaemon import keys
 from koidaemon.backends import nanokvm_usb
 from koidaemon.backends.base import Settings
+from koidaemon.backends.reports import MOUSE_STEP, to_mouse_range
 from koidaemon.errors import BackendError, ConfigError, InvalidRequest, Unsupported
 
 from fake_ch9329 import FakeCH9329
@@ -80,7 +81,7 @@ def test_decode_frame_with_a_bad_checksum():
     (0, 1920, 0), (1919, 1920, 4095), (-5, 1920, 0), (5000, 1920, 4095), (0, 1, 0),
 ])
 def test_to_mouse_range(position, size, expected):
-    assert nanokvm_usb.to_mouse_range(position, size) == expected
+    assert to_mouse_range(position, size, nanokvm_usb.MOUSE_MAX) == expected
 
 
 # ----------------------------------------------------------------------
@@ -452,7 +453,7 @@ def relative_backend(tmp_path, chip):
 
 def test_mouse_mode_settings(tmp_path):
     backend = make_backend(tmp_path, "/dev/ttyACM2")
-    assert (backend.mouse_mode, backend.mouse_step) == ("absolute", nanokvm_usb.MOUSE_STEP)
+    assert (backend.mouse_mode, backend.mouse_step) == ("absolute", MOUSE_STEP)
     assert backend.describe()["mouse"] == "absolute"
     with pytest.raises(ConfigError, match="mouse must be absolute or relative"):
         make_backend(tmp_path, "/dev/ttyACM2", mouse="sideways")
