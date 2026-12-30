@@ -1,0 +1,11 @@
+# Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+#
+# SPDX-License-Identifier: MIT
+#
+# The versions CI tests with, which Dependabot keeps up to date.  What
+# koidaemon needs is in pyproject.toml.
+aiortc==1.18.0
+av==19.1.0
+cryptography==51.0.1
+pillow==13.0.0
+pytest==9.2.0
