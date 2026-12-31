@@ -456,9 +456,35 @@ def test_too_little_space(fake, backend, image):
     assert "startStorageFileUpload" not in fake.calls
 
 
+def test_insert_by_stored_name(fake, backend, image):
+    fake.files["mine.iso"] = bytearray(MIN_CD_SIZE)
+    backend.storage_insert(LocalImage(image), "stick", False)
+    fake.calls.clear()
+    status = backend.storage_insert_stored("mine.iso", "cdrom", False)
+    assert status == {"inserted": True, "image": "mine.iso", "mode": "cdrom", "writable": False}
+    assert backend.holding
+    assert "startStorageFileUpload" not in fake.calls
+
+
+def test_insert_a_stored_image_that_cannot_be(fake, backend, image):
+    fake.files["tiny.iso"] = bytearray(5)
+    fake.files["cut short.iso.incomplete"] = bytearray(MIN_CD_SIZE)
+    status = backend.storage_insert(LocalImage(image), "stick", False)
+    for name, message in (("missing.iso", "no image called missing.iso"),
+                          ("cut short.iso", "no image called cut short.iso"),
+                          ("cut short.iso.incomplete", "only partly uploaded"),
+                          ("tiny.iso", "tiny.iso is too small to be a CD")):
+        with pytest.raises(InvalidRequest, match=message):
+            backend.storage_insert_stored(name, "cdrom", False)
+    # The target keeps what it has.
+    assert backend.storage_status() == status
+
+
 def test_writable_is_refused(fake, backend, image):
     with pytest.raises(Unsupported, match="read-only"):
         backend.storage_insert(LocalImage(image), "stick", True)
+    with pytest.raises(Unsupported, match="read-only"):
+        backend.storage_insert_stored("mine.iso", "stick", True)
     assert fake.sessions == 0
 
 

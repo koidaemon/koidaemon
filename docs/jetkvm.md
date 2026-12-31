@@ -70,6 +70,8 @@ With no signal from the target, `snapshot` fails with "no video signal from the 
 2. ejects whatever is presented, since the JetKVM will not mount over it;
 3. mounts the image as a stick or CD, and checks that the JetKVM did.
 
+With `stored`, the image is one the JetKVM has, so koid uploads nothing, and checks that the image is there and whole before it ejects anything. This has only been tried against the fake JetKVM.
+
 The JetKVM presents images read-only, so a writable stick is refused. A CD image must be at least 600 KiB, as Linux's USB gadget refuses anything smaller.
 
 Changing between stick and CD makes the JetKVM rebind its USB device, so the target sees the keyboard and mouse unplugged and plugged in again too.

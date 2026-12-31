@@ -48,7 +48,7 @@ from koidaemon import commands, keys
 from koidaemon.backends.base import Backend, Settings, Snapshot
 from koidaemon.errors import BackendError, Busy, ConfigError, InvalidRequest, Unsupported
 from koidaemon.tls import client_context
-from koidaemon.uploads import MIN_CD_SIZE, DiskImage, image_name
+from koidaemon.uploads import MIN_CD_SIZE, DiskImage, image_name, stored_image
 from koidaemon.websocket import WebSocket, WebSocketError
 
 LOG = logging.getLogger(__name__)
@@ -449,6 +449,17 @@ def _settle(future: asyncio.Future, result=None) -> None:
         future.exception()
     else:
         future.set_result(result)
+
+
+def _check_read_only(writable: bool) -> None:
+    if writable:
+        raise Unsupported("a JetKVM presents images read-only")
+
+
+def _check_cd_size(name: str, size: int, mode: str) -> None:
+    if mode == "cdrom" and size < MIN_CD_SIZE:
+        raise InvalidRequest("%s is too small to be a CD: the JetKVM needs at least %d KiB"
+                             % (name, MIN_CD_SIZE // 1024))
 
 
 class JetKVMBackend(Backend):
@@ -882,6 +893,14 @@ class JetKVMBackend(Backend):
     async def _insert(self, session: _Session, image: DiskImage, name: str, mode: str) -> dict:
         if name not in await self._files(session):
             await self._upload(session, image, name)
+        return await self._mount(session, name, mode)
+
+    async def _insert_stored(self, session: _Session, name: str, mode: str) -> dict:
+        image = stored_image(await self._list(session), name)
+        _check_cd_size(name, image["size"], mode)
+        return await self._mount(session, name, mode)
+
+    async def _mount(self, session: _Session, name: str, mode: str) -> dict:
         # The JetKVM refuses to mount while anything is mounted.
         if (await self._state(session))["inserted"]:
             await session.call("unmountImage")
@@ -892,13 +911,16 @@ class JetKVMBackend(Backend):
         return status
 
     def storage_insert(self, image: DiskImage, mode: str, writable: bool) -> dict:
-        if writable:
-            raise Unsupported("a JetKVM presents images read-only")
-        if mode == "cdrom" and image.size < MIN_CD_SIZE:
-            raise InvalidRequest("%s is too small to be a CD: the JetKVM needs at least %d KiB"
-                                 % (image.name, MIN_CD_SIZE // 1024))
+        _check_read_only(writable)
+        _check_cd_size(image.name, image.size, mode)
         name = image_name(image.name, image.digest())
         status = self._run(self._insert, image, name, mode, extra=None)
+        self._inserted = True
+        return status
+
+    def storage_insert_stored(self, name: str, mode: str, writable: bool) -> dict:
+        _check_read_only(writable)
+        status = self._run(self._insert_stored, name, mode)
         self._inserted = True
         return status
 
