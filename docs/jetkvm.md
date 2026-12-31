@@ -74,4 +74,6 @@ The JetKVM presents images read-only, so a writable stick is refused. A CD image
 
 Changing between stick and CD makes the JetKVM rebind its USB device, so the target sees the keyboard and mouse unplugged and plugged in again too.
 
+`storage.list` gives every file in the JetKVM's storage, those uploaded in its web interface too. The JetKVM adds `.incomplete` to the name of an image until it has all of it.
+
 Uploaded images stay on the JetKVM, so inserting the same image again is quick. koid does not delete old ones by itself; remove them with `koictl storage delete IMAGE` or in the JetKVM's web interface when its storage fills up. `storage.delete` ejects the image first if the JetKVM presents it, and also deletes an upload of it that stopped part way. It has only been tried against the fake JetKVM.

@@ -910,6 +910,15 @@ class JetKVMBackend(Backend):
     def storage_eject(self) -> None:
         self._run(self._eject)
 
+    async def _list(self, session: _Session) -> list[dict]:
+        files = await self._files(session)
+        presented = (await self._state(session))["image"]
+        return [{"name": name, "size": size, "partial": name.endswith(PARTIAL),
+                 "inserted": name == presented} for name, size in files.items()]
+
+    def storage_list(self) -> list[dict]:
+        return self._run(self._list)
+
     async def _delete(self, session: _Session, names: tuple[str, ...]) -> dict:
         """Delete the files of these names that the JetKVM has."""
         files = await self._files(session)

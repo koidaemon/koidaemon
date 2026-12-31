@@ -484,6 +484,21 @@ def test_eject(fake, backend, image):
     assert fake.calls.count("unmountImage") == 1
 
 
+def test_list(fake, backend, image):
+    assert backend.storage_list() == []
+    fake.files["mine.iso"] = bytearray(5)
+    fake.files["cut short.img.incomplete"] = bytearray(3)
+    backend.storage_insert(LocalImage(image), "stick", False)
+    size = image.stat().st_size
+    assert backend.storage_list() == [
+        {"name": "mine.iso", "size": 5, "partial": False, "inserted": False},
+        {"name": "cut short.img.incomplete", "size": 3, "partial": True, "inserted": False},
+        {"name": stored_name(image), "size": size, "partial": False, "inserted": True},
+    ]
+    backend.storage_eject()
+    assert not any(stored["inserted"] for stored in backend.storage_list())
+
+
 def test_delete(fake, backend, image):
     backend.storage_insert(LocalImage(image), "stick", False)
     assert backend.storage_delete(LocalImage(image)) == {"deleted": True}
