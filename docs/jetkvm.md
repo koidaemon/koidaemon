@@ -1,6 +1,6 @@
 # jetkvm
 
-For [JetKVM](https://jetkvm.com). koid talks to the JetKVM itself, over WebRTC, as the JetKVM's web interface does. Tested with firmware 0.5.10 on a board with a 1920x1080 Linux console: `status`, `snapshot`, `keyboard`, `storage` (a stick the board could read, ejected again by `release`) and `release`. The mouse accepted moves, but a text console shows no pointer, so clicks and scrolling are tested only against a fake JetKVM that follows the 0.5.10 firmware source.
+For [JetKVM](https://jetkvm.com). koid talks to the JetKVM itself, over WebRTC, as the JetKVM's web interface does. Tested with firmware 0.5.10 on a board with a 1920x1080 Linux console: `status`, `snapshot`, `keyboard`, `storage` (a stick the board could read, ejected again by `release`) and `release`. The mouse accepted moves, but a text console shows no pointer, so clicks and scrolling are tested only against a fake JetKVM that follows the 0.5.10 firmware source. So are `storage.list`, `storage.delete` and inserting an image by its stored name.
 
 | | |
 |---|---|
@@ -70,7 +70,7 @@ With no signal from the target, `snapshot` fails with "no video signal from the 
 2. ejects whatever is presented, since the JetKVM will not mount over it;
 3. mounts the image as a stick or CD, and checks that the JetKVM did.
 
-With `stored`, the image is one the JetKVM has, so koid uploads nothing, and checks that the image is there and whole before it ejects anything. This has only been tried against the fake JetKVM.
+With `stored`, the image is one the JetKVM has, so koid uploads nothing, and checks that the image is there and whole before it ejects anything.
 
 The JetKVM presents images read-only, so a writable stick is refused. A CD image must be at least 600 KiB, as Linux's USB gadget refuses anything smaller.
 
@@ -78,4 +78,4 @@ Changing between stick and CD makes the JetKVM rebind its USB device, so the tar
 
 `storage.list` gives every file in the JetKVM's storage, those uploaded in its web interface too. The JetKVM adds `.incomplete` to the name of an image until it has all of it.
 
-Uploaded images stay on the JetKVM, so inserting the same image again is quick. koid does not delete old ones by itself; remove them with `koictl storage delete`, which takes the image's file or, with `--stored`, its name in the list, or in the JetKVM's web interface when its storage fills up. `storage.delete` ejects the image first if the JetKVM presents it. Given the file, it also deletes an upload of it that stopped part way; given a name, only the file of exactly that name. It has only been tried against the fake JetKVM.
+Uploaded images stay on the JetKVM, so inserting the same image again is quick. koid does not delete old ones by itself; remove them with `koictl storage delete`, which takes the image's file or, with `--stored`, its name in the list, or in the JetKVM's web interface when its storage fills up. `storage.delete` ejects the image first if the JetKVM presents it. Given the file, it also deletes an upload of it that stopped part way; given a name, only the file of exactly that name.

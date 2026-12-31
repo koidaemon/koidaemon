@@ -7,6 +7,10 @@ checked from the board as a stick and from the PiKVM as a CD. kvmd 4.10
 (a PiKVM v2) has the same API for everything koid uses; `status`,
 `storage.status` and the video check were run against one.
 
+`storage.list`, `storage.delete`, inserting an image by its stored name
+and deleting one the target could write to have not been tried on a
+PiKVM: they follow kvmd's source, and are tested against a fake kvmd.
+
 | | |
 |---|---|
 | Keyboard | yes |

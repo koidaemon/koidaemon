@@ -33,8 +33,9 @@ What has been tested on real hardware so far:
   for the resolutions that work.
 - **jetkvm:** `status`, `snapshot`, `keyboard`, `storage` and `release`,
   on a JetKVM with firmware 0.5.10 and a board with a 1920x1080 Linux
-  console; mouse moves were accepted but not seen, and mouse clicks and
-  scrolling were tried only against a fake JetKVM. See
+  console; mouse moves were accepted but not seen, and mouse clicks,
+  scrolling and managing the images it has stored were tried only against
+  a fake JetKVM. See
   [docs/jetkvm.md](docs/jetkvm.md).
 - **nanokvm-usb:** snapshots and the keyboard, on a NanoKVM-USB in
   front of a Radxa Dragon Q8B in its UEFI menus and shell; every
@@ -43,8 +44,10 @@ What has been tested on real hardware so far:
   a ThinkPad T14s Gen 7, which ignores the absolute mouse. See
   [docs/nanokvm-usb.md](docs/nanokvm-usb.md).
 - **pikvm:** every command, on a PiKVM V4 Mini with kvmd 4.61 and a
-  board with a 1920x1080 Linux console. See [docs/pikvm.md](docs/pikvm.md)
-  for how a target sees the USB drive.
+  board with a 1920x1080 Linux console, except for managing the images it
+  has stored, which was tried only against a fake kvmd. See
+  [docs/pikvm.md](docs/pikvm.md) for that, and for how a target sees the
+  USB drive.
 
 To add one, see [docs/backends.md](docs/backends.md).
 
