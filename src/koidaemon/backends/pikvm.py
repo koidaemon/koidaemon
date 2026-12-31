@@ -70,7 +70,8 @@ RELEASE_SETTLE = 0.25
 VIDEO_WAIT = 10.0
 VIDEO_POLL_INTERVAL = 0.25
 
-# How long kvmd may take to notice an uploaded image, and how often to look.
+# How long kvmd may take to notice an uploaded or deleted image, and how
+# often to look.
 IMAGE_WAIT = 10.0
 IMAGE_POLL_INTERVAL = 0.25
 
@@ -562,6 +563,19 @@ class PiKVMBackend(Backend):
                 raise BackendError("the PiKVM did not list %s after it was uploaded" % name)
             time.sleep(IMAGE_POLL_INTERVAL)
 
+    def _delete(self, name: str) -> None:
+        """Delete a stored image, while the drive is disconnected.
+
+        Until kvmd notices that the image is gone, it still lists it and
+        refuses to upload another under its name, so wait for that.
+        """
+        self._json("POST", "msd/remove", {"image": name})
+        deadline = time.monotonic() + IMAGE_WAIT
+        while name in (self._msd().get("storage") or {}).get("images", {}):
+            if time.monotonic() >= deadline:
+                raise BackendError("the PiKVM still lists %s after it was deleted" % name)
+            time.sleep(IMAGE_POLL_INTERVAL)
+
     def storage_eject(self) -> None:
         self._disconnect(self._msd())
         self._inserted = False
@@ -580,7 +594,7 @@ class PiKVMBackend(Backend):
         if presented == name:
             self._disconnect(state)
             self._inserted = False
-        self._json("POST", "msd/remove", {"image": name})
+        self._delete(name)
         return {"deleted": True}
 
     def storage_status(self) -> dict:

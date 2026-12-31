@@ -611,6 +611,22 @@ def test_delete(kvmd, backend, image):
     assert not backend.holding
 
 
+def test_an_image_can_be_inserted_again_once_deleted(kvmd, backend, image):
+    kvmd.relisted_reads = 3
+    insert(backend, image, "stick", False)
+    backend.storage_delete(LocalImage(image))
+    insert(backend, image, "stick", False)
+    assert len(kvmd.calls("msd/write")) == 2
+
+
+def test_a_deleted_image_kvmd_keeps_listing(kvmd, backend, image, monkeypatch):
+    monkeypatch.setattr(pikvm, "IMAGE_WAIT", 0.1)
+    kvmd.relisted_reads = 1000
+    insert(backend, image, "stick", False)
+    with pytest.raises(BackendError, match="still lists koid-.* after it was deleted"):
+        backend.storage_delete(LocalImage(image))
+
+
 def test_delete_while_another_image_is_presented(kvmd, backend, image, tmp_path):
     insert(backend, image, "stick", False)
     other = tmp_path / "other.img"
