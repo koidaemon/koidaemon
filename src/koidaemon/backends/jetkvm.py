@@ -910,5 +910,21 @@ class JetKVMBackend(Backend):
     def storage_eject(self) -> None:
         self._run(self._eject)
 
+    async def _delete(self, session: _Session, names: tuple[str, ...]) -> dict:
+        """Delete the files of these names that the JetKVM has."""
+        files = await self._files(session)
+        stored = [name for name in names if name in files]
+        # The JetKVM would delete a file while it presents it, and the
+        # target would keep a drive that nothing lists any more.
+        if stored and (await self._state(session))["image"] in stored:
+            await self._eject(session)
+        for name in stored:
+            await session.call("deleteStorageFile", filename=name)
+        return {"deleted": bool(stored)}
+
+    def storage_delete(self, image: DiskImage) -> dict:
+        name = image_name(image.name, image.digest())
+        return self._run(self._delete, (name, name + PARTIAL))
+
     def storage_status(self) -> dict:
         return self._run(self._state)

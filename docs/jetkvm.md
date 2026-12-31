@@ -54,7 +54,7 @@ The session carries two data channels (and video, for a snapshot): `rpc`, with J
 | `snapshot` | the next decoded frame of the video |
 | `keyboard.*` | keyboard macros on `hidrpc` |
 | `mouse.*` | absolute pointer reports on `hidrpc`; the wheel is `wheelReport` on `rpc`, as firmware 0.5.10 has no wheel message on `hidrpc` |
-| `storage.*` | `listStorageFiles`, `startStorageFileUpload` and an HTTP POST to `/storage/upload`, `mountWithStorage`, `unmountImage`, `getVirtualMediaState` |
+| `storage.*` | `listStorageFiles`, `startStorageFileUpload` and an HTTP POST to `/storage/upload`, `mountWithStorage`, `unmountImage`, `getVirtualMediaState`, `deleteStorageFile` |
 
 The JetKVM runs a keyboard macro itself, step by step, and says when it has finished. So koid sends `keyboard.type` as one macro (or one per 512 characters) instead of a request per key, and the command returns once the text is typed. Each key is held for 20 ms and released for 20 ms, as when the web interface pastes text: 40 ms a character, whatever the network. `keyboard.type` types the text as given: keys held with `keyboard.down` are let go while it types and pressed again after. Macros send whole keyboard reports, which the JetKVM does not release on its own, so `keyboard.down` holds a key until `keyboard.up`.
 
@@ -74,4 +74,4 @@ The JetKVM presents images read-only, so a writable stick is refused. A CD image
 
 Changing between stick and CD makes the JetKVM rebind its USB device, so the target sees the keyboard and mouse unplugged and plugged in again too.
 
-Uploaded images stay on the JetKVM, so inserting the same image again is quick. koid does not delete old ones; remove them in the JetKVM's web interface when its storage fills up.
+Uploaded images stay on the JetKVM, so inserting the same image again is quick. koid does not delete old ones by itself; remove them with `koictl storage delete IMAGE` or in the JetKVM's web interface when its storage fills up. `storage.delete` ejects the image first if the JetKVM presents it, and also deletes an upload of it that stopped part way. It has only been tried against the fake JetKVM.

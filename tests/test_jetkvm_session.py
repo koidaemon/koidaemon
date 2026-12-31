@@ -484,6 +484,36 @@ def test_eject(fake, backend, image):
     assert fake.calls.count("unmountImage") == 1
 
 
+def test_delete(fake, backend, image):
+    backend.storage_insert(LocalImage(image), "stick", False)
+    assert backend.storage_delete(LocalImage(image)) == {"deleted": True}
+    assert fake.files == {}
+    assert fake.mounted is None
+    assert not backend.holding
+    assert fake.calls.index("unmountImage") < fake.calls.index("deleteStorageFile")
+
+
+def test_delete_while_another_image_is_presented(fake, backend, image):
+    fake.files["other.img"] = bytearray(10)
+    fake.files[stored_name(image)] = bytearray(image.read_bytes())
+    fake.mounted = {"source": "Storage", "mode": "Disk", "filename": "other.img", "size": 10}
+    assert backend.storage_delete(LocalImage(image)) == {"deleted": True}
+    assert list(fake.files) == ["other.img"]
+    assert fake.mounted["filename"] == "other.img"
+
+
+def test_delete_a_partial_upload(fake, backend, image):
+    fake.files[stored_name(image) + ".incomplete"] = bytearray(b"some")
+    assert backend.storage_delete(LocalImage(image)) == {"deleted": True}
+    assert fake.files == {}
+
+
+def test_delete_an_image_that_is_not_there(fake, backend, image):
+    fake.files["other.img"] = bytearray(10)
+    assert backend.storage_delete(LocalImage(image)) == {"deleted": False}
+    assert "deleteStorageFile" not in fake.calls
+
+
 # ----------------------------------------------------------------------
 # Holding and release
 # ----------------------------------------------------------------------
