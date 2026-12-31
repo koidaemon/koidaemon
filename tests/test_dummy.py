@@ -13,7 +13,7 @@ from koidaemon import keys
 from koidaemon.backends.base import Settings
 from koidaemon.backends.dummy import DummyBackend
 from koidaemon.daemon import Daemon
-from koidaemon.errors import BackendError, ConfigError
+from koidaemon.errors import BackendError, ConfigError, InvalidRequest
 from koidaemon.uploads import LocalImage, PushedImage
 
 
@@ -103,6 +103,21 @@ def test_delete(tmp_path):
     assert backend.storage_status()["inserted"] is False
     assert not backend.holding
     assert backend.storage_delete(LocalImage(image)) == {"deleted": False}
+
+
+def test_insert_by_stored_name(tmp_path):
+    image = tmp_path / "installer.iso"
+    image.write_bytes(b"x")
+    backend = dummy()
+    backend.storage_insert(LocalImage(image), "stick", False)
+    backend.storage_eject()
+    image.unlink()
+    status = backend.storage_insert_stored("installer.iso", "cdrom", False)
+    assert status == {"inserted": True, "image": "installer.iso", "mode": "cdrom",
+                      "writable": False}
+    with pytest.raises(InvalidRequest, match="no image called other.iso"):
+        backend.storage_insert_stored("other.iso", "cdrom", False)
+    assert backend.storage_status() == status
 
 
 def test_delete_by_stored_name(tmp_path):

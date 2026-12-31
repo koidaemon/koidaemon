@@ -31,7 +31,7 @@ from PIL import Image, ImageDraw
 from koidaemon import commands, keys
 from koidaemon.backends.base import Backend, Settings, Snapshot
 from koidaemon.errors import ConfigError
-from koidaemon.uploads import DiskImage
+from koidaemon.uploads import DiskImage, stored_image
 
 LOG = logging.getLogger(__name__)
 
@@ -195,8 +195,12 @@ class DummyBackend(Backend):
         # one never reads it, so a pushed image's contents are not sent;
         # a local one must at least exist, or asking its size fails.
         self.images[image.name] = image.size
-        self._log("insert", image.name, mode, "writable" if writable else "read-only")
-        self.drive = {"inserted": True, "image": image.name, "mode": mode, "writable": writable}
+        return self.storage_insert_stored(image.name, mode, writable)
+
+    def storage_insert_stored(self, name: str, mode: str, writable: bool) -> dict:
+        stored_image(self.storage_list(), name)  # raises InvalidRequest if it is not there
+        self._log("insert", name, mode, "writable" if writable else "read-only")
+        self.drive = {"inserted": True, "image": name, "mode": mode, "writable": writable}
         return self.storage_status()
 
     def storage_eject(self) -> None:
