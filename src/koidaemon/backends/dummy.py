@@ -207,6 +207,10 @@ class DummyBackend(Backend):
     def storage_status(self) -> dict:
         return dict(self.drive)
 
+    def storage_list(self) -> list[dict]:
+        return [{"name": name, "size": size, "partial": False,
+                 "inserted": name == self.drive["image"]} for name, size in self.images.items()]
+
     def storage_delete(self, image: DiskImage) -> dict:
         if image.name not in self.images:
             return {"deleted": False}

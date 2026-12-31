@@ -81,6 +81,18 @@ def test_storage(tmp_path):
     assert backend.storage_status()["inserted"] is False
 
 
+def test_list(tmp_path):
+    backend = dummy()
+    assert backend.storage_list() == []
+    for name in ("a.iso", "b.img"):
+        (tmp_path / name).write_bytes(b"xyz")
+        backend.storage_insert(LocalImage(tmp_path / name), "stick", False)
+    assert backend.storage_list() == [
+        {"name": "a.iso", "size": 3, "partial": False, "inserted": False},
+        {"name": "b.img", "size": 3, "partial": False, "inserted": True},
+    ]
+
+
 def test_delete(tmp_path):
     image = tmp_path / "installer.iso"
     image.write_bytes(b"x")

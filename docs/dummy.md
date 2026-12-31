@@ -33,7 +33,8 @@ others' commands wait. Without `device`, each target has its own.
   pushed image, it behaves as a KVM that already has the image, so the
   contents are never sent.
 - It remembers the name and size of each image inserted, as a KVM keeps
-  a copy, until `storage.delete` or until koid stops. The name is the
-  file's own: a real KVM's has part of the image's SHA-256 in front.
+  a copy, until `storage.delete` or until koid stops, and `storage.list`
+  gives them. The name is the file's own: a real KVM's has part of the
+  image's SHA-256 in front. None is ever partial.
 - Snapshots show the last 20 lines typed, the held keys and buttons, the
   inserted image, the time, and a red cross at the pointer.
