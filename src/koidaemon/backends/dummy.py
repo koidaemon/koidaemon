@@ -212,12 +212,15 @@ class DummyBackend(Backend):
                  "inserted": name == self.drive["image"]} for name, size in self.images.items()]
 
     def storage_delete(self, image: DiskImage) -> dict:
-        if image.name not in self.images:
+        return self.storage_delete_stored(image.name)
+
+    def storage_delete_stored(self, name: str) -> dict:
+        if name not in self.images:
             return {"deleted": False}
-        if self.drive["image"] == image.name:
+        if self.drive["image"] == name:
             self.storage_eject()
-        self._log("delete", image.name)
-        del self.images[image.name]
+        self._log("delete", name)
+        del self.images[name]
         return {"deleted": True}
 
 

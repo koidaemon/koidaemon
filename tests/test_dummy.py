@@ -105,6 +105,17 @@ def test_delete(tmp_path):
     assert backend.storage_delete(LocalImage(image)) == {"deleted": False}
 
 
+def test_delete_by_stored_name(tmp_path):
+    image = tmp_path / "installer.iso"
+    image.write_bytes(b"x")
+    backend = dummy()
+    backend.storage_insert(LocalImage(image), "cdrom", False)
+    assert backend.storage_delete_stored("other.iso") == {"deleted": False}
+    assert backend.storage_delete_stored("installer.iso") == {"deleted": True}
+    assert backend.storage_list() == []
+    assert backend.storage_status()["inserted"] is False
+
+
 def test_a_missing_image_is_refused(tmp_path):
     with pytest.raises(BackendError, match="cannot read"):
         dummy().storage_insert(LocalImage(tmp_path / "missing.img"), "stick", False)
