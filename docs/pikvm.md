@@ -165,6 +165,10 @@ its settings (`start_cdrom` in `GET /api/system/otg_functions`), and
 until then kvmd accepts an image the target never sees. koid refuses to
 insert one while `online` is false.
 
+`storage.list` gives every image in kvmd's storage, those uploaded in the
+PiKVM's web interface too. One in a subdirectory, such as a mounted
+network share, has the directory in its name.
+
 Uploaded images stay on the PiKVM, so inserting the same image again is
 quick. koid does not delete old ones by itself; remove them with `koictl
 storage delete IMAGE` or in the PiKVM's web interface when its storage

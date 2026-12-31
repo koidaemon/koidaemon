@@ -519,7 +519,7 @@ class PiKVMBackend(Backend):
         self._disconnect(state)
 
         name = image_name(image.name, digest)
-        stored = (state.get("storage") or {}).get("images", {})
+        stored = _stored(state)
         if name not in stored or not stored[name].get("complete", True):
             self._upload(image, name)
             self._wait_for_image(name)
@@ -556,8 +556,7 @@ class PiKVMBackend(Backend):
         """
         deadline = time.monotonic() + IMAGE_WAIT
         while True:
-            images = (self._msd().get("storage") or {}).get("images", {})
-            if images.get(name, {}).get("complete", False):
+            if _stored(self._msd()).get(name, {}).get("complete", False):
                 return
             if time.monotonic() >= deadline:
                 raise BackendError("the PiKVM did not list %s after it was uploaded" % name)
@@ -571,7 +570,7 @@ class PiKVMBackend(Backend):
         """
         self._json("POST", "msd/remove", {"image": name})
         deadline = time.monotonic() + IMAGE_WAIT
-        while name in (self._msd().get("storage") or {}).get("images", {}):
+        while name in _stored(self._msd()):
             if time.monotonic() >= deadline:
                 raise BackendError("the PiKVM still lists %s after it was deleted" % name)
             time.sleep(IMAGE_POLL_INTERVAL)
@@ -580,15 +579,21 @@ class PiKVMBackend(Backend):
         self._disconnect(self._msd())
         self._inserted = False
 
+    def storage_list(self) -> list[dict]:
+        state = self._msd()
+        presented = _presented(state)
+        return [{"name": name, "size": image.get("size"),
+                 "partial": not image.get("complete", True), "inserted": name == presented}
+                for name, image in _stored(state).items()]
+
     def storage_delete(self, image: DiskImage) -> dict:
         name = image_name(image.name, image.digest())
         state = self._msd()
-        if name not in (state.get("storage") or {}).get("images", {}):
+        if name not in _stored(state):
             return {"deleted": False}
         # kvmd removes no image at all while the drive is connected.
-        drive = state.get("drive") or {}
-        presented = (drive.get("image") or {}).get("name")
-        if drive.get("connected") and presented != name:
+        presented = _presented(state)
+        if presented not in (None, name):
             raise BackendError("the PiKVM cannot delete an image while it presents another "
                                "(%s): eject that first" % presented)
         if presented == name:
@@ -606,6 +611,20 @@ class PiKVMBackend(Backend):
             "mode": "cdrom" if drive.get("cdrom") else "stick",
             "writable": bool(drive.get("rw")),
         }
+
+
+def _stored(state: dict) -> dict[str, dict]:
+    """The images in kvmd's storage, by name, from its drive's state."""
+    return (state.get("storage") or {}).get("images", {})
+
+
+def _presented(state: dict) -> str | None:
+    """The image the target sees, if any: kvmd also names the last one
+    while the drive is disconnected."""
+    drive = state.get("drive") or {}
+    if not drive.get("connected"):
+        return None
+    return (drive.get("image") or {}).get("name")
 
 
 def _has_signal(source: dict | None) -> bool:

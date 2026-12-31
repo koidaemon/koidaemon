@@ -603,6 +603,21 @@ def test_eject_when_nothing_is_inserted(kvmd, backend):
     assert kvmd.calls("msd/set_connected") == []
 
 
+def test_list(kvmd, backend, image):
+    assert backend.storage_list() == []
+    kvmd.images["mine.iso"] = {"size": 5, "complete": True}
+    kvmd.images["cut short.img"] = {"size": 3, "complete": False}
+    insert(backend, image, "stick", False)
+    assert backend.storage_list() == [
+        {"name": "mine.iso", "size": 5, "partial": False, "inserted": False},
+        {"name": "cut short.img", "size": 3, "partial": True, "inserted": False},
+        {"name": stored_name(image), "size": MIN_CD_SIZE, "partial": False, "inserted": True},
+    ]
+    # kvmd still names the image once its drive is disconnected.
+    backend.storage_eject()
+    assert not any(stored["inserted"] for stored in backend.storage_list())
+
+
 def test_delete(kvmd, backend, image):
     insert(backend, image, "stick", False)
     assert backend.storage_delete(LocalImage(image)) == {"deleted": True}
