@@ -5,7 +5,9 @@
 import base64
 import grp
 import hashlib
+import io
 import json
+import logging
 import os
 import pathlib
 import socket
@@ -18,7 +20,7 @@ import pytest
 from koidaemon import __version__, commands, keys
 from koidaemon.backends.base import Snapshot
 from koidaemon.client import Client
-from koidaemon.daemon import MAX_REQUEST, Daemon
+from koidaemon.daemon import MAX_REQUEST, Daemon, _SocketChannel
 from koidaemon.errors import BackendError, Busy, KoiError, UnknownTarget, Unsupported
 
 from fakes import FAKE_PNG, RecordingBackend, short_socket_path
@@ -71,6 +73,98 @@ def served(daemon):
 def test_commands_reach_the_backend(daemon, backend, command, args, call):
     assert daemon.handle(request(command, **args)) == {"ok": True, "result": {}}
     assert backend.calls == [call]
+
+
+def test_upload_progress_over_the_socket(served, backend, tmp_path, monkeypatch):
+    _daemon, client, _path = served
+
+    def insert(image, mode, writable):
+        for done in (0, 40, 41, 100):
+            image.progress(done, 1000)
+        return {"inserted": True}
+
+    monkeypatch.setattr(backend, "storage_insert", insert)
+    heard = []
+    result = client.storage_insert("board", tmp_path / "disk.img",
+                                   progress=lambda done, total: heard.append((done, total)))
+    assert result == {"inserted": True}
+    # 40 and 41 bytes are both 4 percent: only the first is passed on.
+    assert heard == [(0, 1000), (40, 1000), (100, 1000)]
+
+
+def test_an_upload_outlives_the_client_that_asked_for_progress(served, backend, tmp_path,
+                                                               monkeypatch):
+    _daemon, _client, path = served
+    started, hung_up, finished = threading.Event(), threading.Event(), threading.Event()
+    failures = []
+
+    def insert(image, mode, writable):
+        started.set()
+        assert hung_up.wait(5)
+        try:
+            for done in (100, 500, 1000):
+                image.progress(done, 1000)
+        except Exception as error:
+            failures.append(error)
+        finished.set()
+        return {"inserted": True}
+
+    monkeypatch.setattr(backend, "storage_insert", insert)
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.connect(str(path))
+        request = {"command": "storage.insert", "target": "board", "progress": True,
+                   "args": {"image": str(tmp_path / "disk.img")}}
+        connection.sendall(json.dumps(request).encode() + b"\n")
+        assert started.wait(5)
+    hung_up.set()
+    assert finished.wait(5)
+    assert failures == []
+
+
+def test_a_client_that_has_gone_is_sent_no_more_progress():
+    class Gone:
+        writes = 0
+
+        def write(self, data):
+            self.writes += 1
+            raise BrokenPipeError("gone")
+
+    client = Gone()
+    channel = _SocketChannel(None, client, None)
+    channel.wants_progress = True
+    for done in (100, 500, 1000):
+        channel.send_progress(done, 1000)
+    assert client.writes == 1
+
+
+def test_a_client_that_has_gone_before_the_reply(daemon, backend, caplog):
+    class Gone:
+        def write(self, data):
+            raise BrokenPipeError("gone")
+
+    line = json.dumps(request("storage.eject")).encode() + b"\n"
+    with caplog.at_level(logging.INFO):
+        daemon._serve_connection(io.BytesIO(line), Gone())
+    assert backend.calls == [("storage_eject",)]
+    assert "the client went away before it got a reply" in caplog.text
+
+
+def test_no_progress_unless_asked(served, backend, tmp_path, monkeypatch):
+    _daemon, client, path = served
+
+    def insert(image, mode, writable):
+        image.progress(500, 1000)
+        return {"inserted": True}
+
+    monkeypatch.setattr(backend, "storage_insert", insert)
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.connect(str(path))
+        request = {"command": "storage.insert", "target": "board",
+                   "args": {"image": str(tmp_path / "disk.img")}}
+        connection.sendall(json.dumps(request).encode() + b"\n")
+        with connection.makefile("rb") as replies:
+            assert json.loads(replies.readline()) == {"ok": True,
+                                                      "result": {"inserted": True}}
 
 
 def test_a_button_the_mouse_lacks_is_unsupported(daemon, backend):
