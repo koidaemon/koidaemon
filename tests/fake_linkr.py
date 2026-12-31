@@ -121,6 +121,8 @@ class FakeLinkr:
         # meanwhile.
         self.asleep = False
         self.media_sockets = 0
+        # The input messages that came on media WebSockets.
+        self.media_input: list[bytes] = []
 
         fake = self
 
@@ -376,6 +378,8 @@ class FakeLinkr:
                             handler.wfile.write(websocket.encode_frame(websocket.OPCODE_CLOSE,
                                                                        payload))
                         return
+                    if opcode == websocket.OPCODE_BINARY:
+                        self.media_input.append(payload)
             except (OSError, websocket.WebSocketError):
                 return
             finally:

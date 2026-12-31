@@ -25,6 +25,9 @@ or a few, and then nothing more while the connection stays open.  Its own
 web interface just tells the user to reload the page when this happens.
 LinkrView opens another WebSocket instead, which usually gets the frames
 going again within a few tries.
+
+The web interface also sends its keys on the media WebSocket, so LinkrView
+takes them too, with send().
 """
 
 from __future__ import annotations
@@ -34,7 +37,7 @@ import threading
 import time
 import urllib.parse
 
-from koidaemon.backends.linkr_storage import LinkrStorage
+from koidaemon.backends.linkr_storage import LinkrStorage, encode
 from koidaemon.errors import BackendError
 from koidaemon.images import jpeg_size
 from koidaemon.mjpeg import FrameSource
@@ -65,6 +68,17 @@ START = 7.0
 # How long viewers wait for a frame, which allows for a few new
 # WebSockets.
 FRAME_TIMEOUT = 30.0
+# What an input message on the media WebSocket is, in its first byte.
+INPUT_KEY = 1
+
+
+def key_message(code: str, down: bool) -> bytes:
+    """A key going down or up, as the web interface sends it: a byte for
+    the kind of message, then protobuf with the state (field 1) and the
+    browser's KeyboardEvent.code (field 3)."""
+    # The web interface sends the state even when it is 0, which encode()
+    # leaves out.
+    return bytes((INPUT_KEY, 1 << 3, down)) + encode([(3, code)])
 
 
 class LinkrMedia:
@@ -171,6 +185,22 @@ class LinkrView(LinkrMedia, FrameSource):
         self._reader = threading.Thread(target=self._read, daemon=True,
                                         name="linkr-view-%s" % self._name)
         self._reader.start()
+
+    def send(self, message: bytes) -> bool:
+        """Send an input message, or return False if it has to go another
+        way, as while the WebSocket is swapped for a new one.  A Linkr
+        takes input on a WebSocket whose video has stalled too."""
+        if not self._socket_lock.acquire(blocking=False):
+            return False
+        try:
+            if self._stopping.is_set() or self._socket is None:
+                return False
+            self._socket.send_binary(message)
+            return True
+        except WebSocketError:
+            return False
+        finally:
+            self._socket_lock.release()
 
     def _read(self) -> None:
         # The WebSocket start() opened has sent one frame.

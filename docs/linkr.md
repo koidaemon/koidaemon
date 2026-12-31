@@ -328,6 +328,20 @@ keeps the video mode as it is and tries until the frames come again, so
 viewers of a Linkr wait 30 seconds for a frame, not 10, before they are
 told the video has stopped.
 
+**Keys go with the video.** The public API's five requests a second are
+too few for typing. At 100 words a minute on a T14s, 8 of 44 keys were
+held for more than half a second, so GNOME repeated them, and the last
+arrived 6 seconds late. The Linkr's web interface sends its input on the
+media WebSocket instead, which has no such limit, so koid does too while
+anyone watches: `keyboard.press`, `.down` and `.up`, and letting go on
+`release`. Each is a binary message: a byte 1, then protobuf with whether
+the key is down (field 1) and its browser key code (field 3).
+
+The Linkr takes these even on a WebSocket whose video has stalled. While
+koid opens another in its place, and when nobody watches, they go through
+the public API. The target sees
+one keyboard: a key held one way can be let go of the other.
+
 **koid leaves the Linkr in MJPEG.** The video mode is the Linkr's,
 shared by everyone using it, so once anyone has watched through koid,
 the Linkr's own web interface shows the MJPEG picture too. koid does

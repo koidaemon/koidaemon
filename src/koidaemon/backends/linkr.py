@@ -15,7 +15,8 @@ go through the API its web interface uses (koidaemon.backends.
 linkr_storage), which needs the Linkr's own user and password.  Without
 password_file there is no USB storage.  Watching the video goes through
 that API too (koidaemon.backends.linkr_video), so it needs password_file
-as well.
+as well.  While someone watches, keys go along with the video, as the
+public API takes too few requests a second to keep up with typing.
 
 From firmware 1.8.0 a Linkr presents .iso files as a CD and .img files as
 a USB stick, so koid stores an image under a name that gives the drive
@@ -56,7 +57,7 @@ import urllib.parse
 from koidaemon import commands, keys, tls
 from koidaemon.backends.base import Backend, Settings, Snapshot
 from koidaemon.backends.linkr_storage import INCOMPLETE, LinkrStorage
-from koidaemon.backends.linkr_video import LinkrView
+from koidaemon.backends.linkr_video import LinkrView, key_message
 from koidaemon.errors import BackendError, ConfigError, InvalidRequest, Unsupported
 from koidaemon.images import jpeg_size
 from koidaemon.uploads import IMAGE_PREFIX, DiskImage, image_name
@@ -224,6 +225,8 @@ class LinkrBackend(Backend):
         self._pixels = (0, 0)
         # Keys held down with keyboard.down, as browser key codes.
         self._held_keys: list[str] = []
+        # When the next event may go to the viewers' video.
+        self._next_event = 0.0
 
     @property
     def resource(self) -> str:
@@ -240,8 +243,7 @@ class LinkrBackend(Backend):
 
     def release(self) -> None:
         if self._held_keys:
-            self._paced_control([["keyboard", code, False]
-                                 for code in reversed(self._held_keys)])
+            self._play([["keyboard", code, False] for code in reversed(self._held_keys)])
             self._held_keys.clear()
         if self._buttons:
             self._buttons = 0
@@ -376,6 +378,42 @@ class LinkrBackend(Backend):
                 paced += [event, ["delay", EVENT_DELAY_MS]]
             self._control(paced)
             time.sleep(len(chunk) * EVENT_DELAY_MS / 1000)
+
+    def _play(self, events: list[list]) -> None:
+        """Send key events with the viewers' video while anyone watches,
+        or else through the public API.
+
+        The public API takes five requests a second.  Someone typing makes
+        more, and a key's release held back for long enough has the target
+        repeat the key.  The web interface sends its input on the video's
+        WebSocket, which has no such limit.
+        """
+        for index, event in enumerate(events):
+            message = self._view_message(event)
+            if message is None or not self._send_to_view(message):
+                self._paced_control(events[index:])
+                return
+
+    def _view_message(self, event: list) -> bytes | None:
+        """A public API event as the video's WebSocket takes it, or None if
+        it has to go through the public API."""
+        if event[0] == "keyboard":
+            return key_message(event[1], event[2])
+        return None
+
+    def _send_to_view(self, message: bytes) -> bool:
+        # Without _view_lock, which is held for as long as a video takes to
+        # start: a key press must not wait for that.
+        view = self._view
+        if view is None:
+            return False
+        wait = self._next_event - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        if not view.send(message):
+            return False
+        self._next_event = time.monotonic() + EVENT_DELAY_MS / 1000
+        return True
 
     # ------------------------------------------------------------------
     # Status and screen
@@ -560,17 +598,17 @@ class LinkrBackend(Backend):
             codes = [_web_code(usage) for usage in usages]
             events += [["keyboard", code, True] for code in codes]
             events += [["keyboard", code, False] for code in reversed(codes)]
-        self._paced_control(events)
+        self._play(events)
 
     def key_down(self, usage: int) -> None:
         code = _web_code(usage)
-        self._control([["keyboard", code, True]])
+        self._play([["keyboard", code, True]])
         if code not in self._held_keys:
             self._held_keys.append(code)
 
     def key_up(self, usage: int) -> None:
         code = _web_code(usage)
-        self._control([["keyboard", code, False]])
+        self._play([["keyboard", code, False]])
         if code in self._held_keys:
             self._held_keys.remove(code)
 

@@ -1441,3 +1441,67 @@ def test_closing_the_backend_stops_the_viewer(device, storage_backend):
     storage_backend.close()
     assert not view.running
     assert device.codec_writes == [1]
+
+
+def media_input(device, count) -> list[bytes]:
+    """The input messages that came on the media WebSocket, once there are
+    count."""
+    deadline = time.monotonic() + 5
+    while len(device.media_input) < count and time.monotonic() < deadline:
+        threading.Event().wait(0.01)
+    return device.media_input
+
+
+def test_keys_go_with_the_video_while_anyone_watches(device, storage_backend, slept):
+    view = storage_backend.view_open()
+    storage_backend.press([keys.parse_combination("shift+a")])
+    # Spaced out, as the Linkr loses events sent too close together.
+    assert len(slept) >= 3
+    storage_backend.key_down(keys.usage_for_name("b"))
+    storage_backend.release()
+    assert media_input(device, 6) == [
+        b"\x01\x08\x01\x1a\x09ShiftLeft", b"\x01\x08\x01\x1a\x04KeyA",
+        b"\x01\x08\x00\x1a\x04KeyA", b"\x01\x08\x00\x1a\x09ShiftLeft",
+        b"\x01\x08\x01\x1a\x04KeyB", b"\x01\x08\x00\x1a\x04KeyB",
+    ]
+    assert device.controls == []
+    view.release()
+    # With nobody watching, through the public API.
+    storage_backend.key_down(keys.usage_for_name("c"))
+    assert device.controls == [[["keyboard", "KeyC", True]]]
+    assert len(device.media_input) == 6
+
+
+def test_keys_go_with_a_video_that_has_stalled(device, storage_backend):
+    device.media_stalls = 1
+    view = storage_backend.view_open()
+    storage_backend.key_down(keys.usage_for_name("a"))
+    assert len(media_input(device, 1)) == 1
+    assert device.controls == []
+    view.release()
+
+
+def test_keys_do_not_wait_for_a_video_to_start(device, storage_backend):
+    view = storage_backend.view_open()
+    storage_backend.key_down(keys.usage_for_name("a"))
+    assert len(media_input(device, 1)) == 1
+    # While another WebSocket is opened, or a viewer waits for a video.
+    with view._socket_lock, storage_backend._view_lock:
+        storage_backend.key_up(keys.usage_for_name("a"))
+    assert device.controls == [[["keyboard", "KeyA", False]]]
+    assert len(device.media_input) == 1
+    view.release()
+
+
+def test_keys_carry_on_through_the_public_api_when_the_video_breaks(device, storage_backend):
+    view = storage_backend.view_open()
+    sent = []
+
+    def send(message):
+        sent.append(message)
+        return len(sent) == 1
+
+    view.send = send
+    storage_backend.press([keys.parse_combination("a")])
+    assert device.controls == [[["keyboard", "KeyA", False]]]
+    view.release()
