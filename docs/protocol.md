@@ -279,6 +279,11 @@ Replaces whatever was presented before. Returns the same as
 Needs `storage.stick` or `storage.cdrom`. Disconnects the drive; nothing
 happens if nothing is presented.
 
+The KVM keeps its copy of the image. The exception is one koid uploaded
+that was presented writable, which may no longer be what its name says: a
+PiKVM's is deleted, here, on `release` and when `storage.insert` replaces
+it, even if it was inserted with `stored`.
+
 ### storage.status
 
 Needs `storage.stick` or `storage.cdrom`:

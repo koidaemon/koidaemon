@@ -47,7 +47,7 @@ from koidaemon import commands, keys, tls
 from koidaemon.backends.base import Backend, Settings, Snapshot
 from koidaemon.errors import BackendError, ConfigError, InvalidRequest, Unsupported
 from koidaemon.images import jpeg_size
-from koidaemon.uploads import (MIN_CD_SIZE, DiskImage, UploadError, image_name,
+from koidaemon.uploads import (IMAGE_PREFIX, MIN_CD_SIZE, DiskImage, UploadError, image_name,
                                stored_image)
 from koidaemon.websocket import WebSocket, WebSocketError
 
@@ -519,9 +519,11 @@ class PiKVMBackend(Backend):
 
         state = self._online_msd()
         self._disconnect(state)
+        self._drop_written(state)
 
         name = image_name(image.name, digest)
-        stored = _stored(state)
+        # Asked again: the copy just deleted may have been of this image.
+        stored = _stored(self._msd())
         if name not in stored or not stored[name].get("complete", True):
             self._upload(image, name)
             self._wait_for_image(name)
@@ -531,7 +533,11 @@ class PiKVMBackend(Backend):
         state = self._online_msd()
         image = stored_image(_listed(state), name)
         _check_cd_size(name, image["size"], mode)
+        if name == _written(state):
+            raise BackendError("the target could write to %s, so koid deletes it rather than "
+                               "present it again: insert the image itself" % name)
         self._disconnect(state)
+        self._drop_written(state)
         return self._present(name, name, mode, writable)
 
     def _present(self, name: str, shown: str, mode: str, writable: bool) -> dict:
@@ -587,9 +593,20 @@ class PiKVMBackend(Backend):
                 raise BackendError("the PiKVM still lists %s after it was deleted" % name)
             time.sleep(IMAGE_POLL_INTERVAL)
 
+    def _drop_written(self, state: dict) -> None:
+        """Delete the image the drive had, now disconnected, if the target
+        could write to it: it may no longer be what its name says, and
+        would be used for the next insert of the image it was."""
+        name = _written(state)
+        if name is not None:
+            LOG.info("%s: deleting %s, which the target could write to", self.target, name)
+            self._delete(name)
+
     def storage_eject(self) -> None:
-        self._disconnect(self._msd())
+        state = self._msd()
+        self._disconnect(state)
         self._inserted = False
+        self._drop_written(state)
 
     def storage_list(self) -> list[dict]:
         return _listed(self._msd())
@@ -636,6 +653,19 @@ def _presented(state: dict) -> str | None:
     if not drive.get("connected"):
         return None
     return (drive.get("image") or {}).get("name")
+
+
+def _written(state: dict) -> str | None:
+    """The image koid uploaded that the drive has, or last had, writable.
+
+    kvmd remembers both once its drive is disconnected, so this also finds
+    one that was ejected in the PiKVM's web interface.
+    """
+    drive = state.get("drive") or {}
+    name = (drive.get("image") or {}).get("name")
+    if drive.get("rw") and name in _stored(state) and name.startswith(IMAGE_PREFIX):
+        return name
+    return None
 
 
 def _listed(state: dict) -> list[dict]:

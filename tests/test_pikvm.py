@@ -632,6 +632,64 @@ def test_eject(kvmd, backend, image):
     assert backend.storage_status()["inserted"] is False
 
 
+def test_eject_keeps_an_image_the_target_could_only_read(kvmd, backend, image):
+    insert(backend, image, "stick", False)
+    backend.storage_eject()
+    assert list(kvmd.images) == [stored_name(image)]
+
+
+@pytest.mark.parametrize("let_go", ["storage_eject", "release"])
+def test_an_image_the_target_could_write_to_is_deleted(kvmd, backend, image, let_go):
+    insert(backend, image, "stick", True)
+    getattr(backend, let_go)()
+    assert kvmd.drive["connected"] is False
+    assert kvmd.images == {}
+    assert not backend.holding
+
+
+def test_replacing_an_image_the_target_could_write_to(kvmd, backend, image):
+    kvmd.images["mine.iso"] = {"size": MIN_CD_SIZE, "complete": True}
+    written = stored_name(image)
+    insert(backend, image, "stick", True)
+    image.write_bytes(b"\x01" * MIN_CD_SIZE)
+    insert(backend, image, "stick", True)
+    assert written not in kvmd.images
+    backend.storage_insert_stored("mine.iso", "cdrom", False)
+    assert list(kvmd.images) == ["mine.iso"]
+
+
+def test_an_image_the_target_could_write_to_is_uploaded_again(kvmd, backend, image):
+    kvmd.relisted_reads = 3
+    insert(backend, image, "stick", True)
+    insert(backend, image, "stick", False)
+    assert len(kvmd.calls("msd/write")) == 2
+
+
+def test_a_written_image_disconnected_in_the_web_interface(kvmd, backend, image):
+    insert(backend, image, "stick", True)
+    kvmd.drive["connected"] = False
+    insert(backend, image, "stick", False)
+    assert len(kvmd.calls("msd/write")) == 2
+
+
+def test_a_written_image_koid_did_not_upload_is_kept(kvmd, backend):
+    kvmd.images["mine.img"] = {"size": 5, "complete": True}
+    backend.storage_insert_stored("mine.img", "stick", True)
+    backend.storage_eject()
+    assert list(kvmd.images) == ["mine.img"]
+
+
+def test_a_stored_image_inserted_writable(kvmd, backend, image):
+    insert(backend, image, "stick", False)
+    status = backend.storage_insert_stored(stored_name(image), "stick", True)
+    # Once written to, it is not presented again.
+    with pytest.raises(BackendError, match="could write to koid-.*insert the image itself"):
+        backend.storage_insert_stored(stored_name(image), "stick", False)
+    assert backend.storage_status() == status
+    backend.storage_eject()
+    assert kvmd.images == {}
+
+
 def test_eject_when_nothing_is_inserted(kvmd, backend):
     backend.storage_eject()
     assert kvmd.calls("msd/set_connected") == []
