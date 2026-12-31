@@ -33,8 +33,9 @@ What has been tested on real hardware so far:
   for the resolutions that work.
 - **jetkvm:** `status`, `snapshot`, `keyboard`, `storage` and `release`,
   on a JetKVM with firmware 0.5.10 and a board with a 1920x1080 Linux
-  console; mouse moves were accepted but not seen, and mouse clicks and
-  scrolling were tried only against a fake JetKVM. See
+  console; mouse moves were accepted but not seen, and mouse clicks,
+  scrolling and managing the images it has stored were tried only against
+  a fake JetKVM. See
   [docs/jetkvm.md](docs/jetkvm.md).
 - **nanokvm-usb:** snapshots and the keyboard, on a NanoKVM-USB in
   front of a Radxa Dragon Q8B in its UEFI menus and shell; every
@@ -43,8 +44,10 @@ What has been tested on real hardware so far:
   a ThinkPad T14s Gen 7, which ignores the absolute mouse. See
   [docs/nanokvm-usb.md](docs/nanokvm-usb.md).
 - **pikvm:** every command, on a PiKVM V4 Mini with kvmd 4.61 and a
-  board with a 1920x1080 Linux console. See [docs/pikvm.md](docs/pikvm.md)
-  for how a target sees the USB drive.
+  board with a 1920x1080 Linux console, except for managing the images it
+  has stored, which was tried only against a fake kvmd. See
+  [docs/pikvm.md](docs/pikvm.md) for that, and for how a target sees the
+  USB drive.
 
 To add one, see [docs/backends.md](docs/backends.md).
 
@@ -126,6 +129,10 @@ koictl snapshot --format jpeg screen.jpg
 koictl storage insert --cdrom installer.iso
 koictl storage insert --push-file disk.img
 koictl storage eject
+koictl storage list
+koictl storage insert --stored koid-0123456789ab-disk.img
+koictl storage delete installer.iso
+koictl storage delete --stored koid-0123456789ab-disk.img
 ```
 
 `-t NAME` picks the target instead of `KOI_TARGET`; `--socket` (or
@@ -164,12 +171,14 @@ the details.
 | `storage.insert` | present a disk image as a USB stick or CD drive |
 | `storage.eject` | disconnect it |
 | `storage.status` | what is being presented |
+| `storage.list` | the images the KVM has stored |
+| `storage.delete` | delete the KVM's stored copy of an image, or any image it has stored |
 | `kvm.reset` | reset the KVM device itself, not the target |
 
 A command the target's KVM cannot do is refused as unsupported before the
 KVM is touched.
 
-`storage.insert` gets the image to koid one of two ways:
+`storage.insert` gets the image one of three ways:
 
 * by default, as a path: koid opens the file itself, so it must see it at
   the same path as koictl (koictl turns relative paths into absolute
@@ -178,7 +187,9 @@ KVM is touched.
   the HTTP API. It sends the name, size and SHA-256 first, and the
   contents only if the KVM does not already have that image. Use this
   when koid runs where it cannot read the client's files, such as in
-  another container or on another machine.
+  another container or on another machine;
+* with `--stored`, from the KVM itself: any image `storage.list` gives,
+  by its name there. Nothing is read or sent.
 
 ### From Python
 

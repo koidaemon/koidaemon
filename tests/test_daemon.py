@@ -19,7 +19,8 @@ from koidaemon import __version__, commands, keys
 from koidaemon.backends.base import Snapshot
 from koidaemon.client import Client
 from koidaemon.daemon import MAX_REQUEST, Daemon
-from koidaemon.errors import BackendError, Busy, KoiError, UnknownTarget, Unsupported
+from koidaemon.errors import (BackendError, Busy, InvalidRequest, KoiError, UnknownTarget,
+                              Unsupported)
 
 from fakes import FAKE_PNG, RecordingBackend, short_socket_path
 
@@ -73,6 +74,41 @@ def test_commands_reach_the_backend(daemon, backend, command, args, call):
     assert backend.calls == [call]
 
 
+def test_storage_list(daemon, backend):
+    assert daemon.handle(request("storage.list")) == {"ok": True, "result": {"images": []}}
+    backend.stored = [{"name": "a.iso", "size": 600, "partial": False, "inserted": True}]
+    reply = daemon.handle(request("storage.list"))
+    assert reply == {"ok": True, "result": {"images": backend.stored}}
+
+
+def test_storage_delete_by_path(daemon, backend):
+    reply = daemon.handle(request("storage.delete", image="/images/disk.img"))
+    assert reply == {"ok": True, "result": {"deleted": True}}
+    assert backend.calls == [("storage_delete", pathlib.Path("/images/disk.img"))]
+
+
+def test_storage_delete_by_description(daemon, backend):
+    upload = {"name": "disk.img", "size": 600, "sha256": "ab" * 32}
+    reply = daemon.handle(request("storage.delete", upload=upload))
+    assert reply["ok"]
+    assert backend.calls == [("storage_delete", ("described", "disk.img", 600, "ab" * 32))]
+
+
+def test_storage_delete_by_stored_name(daemon, backend):
+    reply = daemon.handle(request("storage.delete", stored="disk.img"))
+    assert reply == {"ok": True, "result": {"deleted": True}}
+    assert backend.calls == [("storage_delete_stored", "disk.img")]
+
+
+def test_the_client_needs_one_image(served):
+    _daemon, client, _path = served
+    for images in ({}, {"image": "/a.img", "stored": "a.img"}):
+        with pytest.raises(InvalidRequest, match="either image or stored"):
+            client.storage_delete("board", **images)
+        with pytest.raises(InvalidRequest, match="either image or stored"):
+            client.storage_insert("board", **images)
+
+
 def test_a_button_the_mouse_lacks_is_unsupported(daemon, backend):
     backend.mouse_buttons = ("left", "right", "middle")
     reply = daemon.handle(request("mouse.click", button="forward"))
@@ -124,6 +160,12 @@ def test_storage_insert_and_status(daemon, backend):
 
     status = daemon.handle(request("storage.status"))["result"]
     assert status["inserted"] is False
+
+
+def test_storage_insert_by_stored_name(daemon, backend):
+    result = daemon.handle(request("storage.insert", stored="a.img", writable=True))["result"]
+    assert result == {"inserted": True, "image": "a.img", "mode": "stick", "writable": True}
+    assert backend.calls == [("storage_insert_stored", "a.img", "stick", True)]
 
 
 def test_targets(daemon):

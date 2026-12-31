@@ -27,7 +27,7 @@ import urllib.request
 
 from koidaemon.backends.base import Snapshot
 from koidaemon.config import DEFAULT_SOCKET
-from koidaemon.errors import ERRORS_BY_CODE, KoiError
+from koidaemon.errors import ERRORS_BY_CODE, InvalidRequest, KoiError
 from koidaemon.uploads import READ_CHUNK, file_digest
 
 
@@ -79,30 +79,49 @@ class Client:
         error_class = ERRORS_BY_CODE.get(error.get("code"), KoiError)
         raise error_class(error.get("message", "unknown error"))
 
-    def storage_insert(self, target: str, image: str | os.PathLike, mode: str = "stick",
-                       writable: bool = False, push: bool = False) -> dict:
+    def storage_insert(self, target: str, image: str | os.PathLike | None = None,
+                       mode: str = "stick", writable: bool = False, push: bool = False,
+                       stored: str | None = None) -> dict:
         """Present a disk image to the target as a USB stick or CD.
 
         Without push, koid opens the file itself, so it must see it at the
         same path.  With push, the file's contents are sent to koid, and
         only if the KVM does not already have them.
+
+        With stored instead of image, presents the image storage.list gives
+        that name, which needs no file.
         """
-        path = pathlib.Path(image).resolve()
+        _check_one_given(image, stored)
         args = {"mode": mode, "writable": writable}
+        if stored is not None:
+            return self.call("storage.insert", target, stored=stored, **args)
+        path = pathlib.Path(image).resolve()
         if not push:
             args["image"] = str(path)
             return self.call("storage.insert", target, **args)
 
-        try:
-            args["upload"] = {
-                "name": path.name,
-                "size": path.stat().st_size,
-                "sha256": file_digest(path),
-            }
-        except OSError as error:
-            raise KoiError("cannot read %s: %s" % (path, error.strerror)) from error
+        args["upload"] = _describe(path)
         request = self._request("storage.insert", target, args)
         return self._result(self._send(request, path))
+
+    def storage_delete(self, target: str, image: str | os.PathLike | None = None,
+                       push: bool = False, stored: str | None = None) -> dict:
+        """Delete the KVM's stored copy of a disk image.
+
+        Without push, koid reads the file itself to find its stored copy,
+        so it must see it at the same path.  With push, the file's name,
+        size and SHA-256 are sent instead; never its contents.
+
+        With stored instead of image, deletes the image storage.list gives
+        that name, which needs no file.
+        """
+        _check_one_given(image, stored)
+        if stored is not None:
+            return self.call("storage.delete", target, stored=stored)
+        path = pathlib.Path(image).resolve()
+        if not push:
+            return self.call("storage.delete", target, image=str(path))
+        return self.call("storage.delete", target, upload=_describe(path))
 
     def _call_socket(self, request: dict, image: pathlib.Path | None = None) -> dict:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
@@ -197,3 +216,16 @@ def _send_file(connection: socket.socket, path: pathlib.Path) -> None:
             if not chunk:
                 return
             connection.sendall(chunk)
+
+
+def _check_one_given(image: str | os.PathLike | None, stored: str | None) -> None:
+    if (image is None) == (stored is None):
+        raise InvalidRequest("give either image or stored")
+
+
+def _describe(path: pathlib.Path) -> dict:
+    """A file's name, size and SHA-256, as storage commands take them."""
+    try:
+        return {"name": path.name, "size": path.stat().st_size, "sha256": file_digest(path)}
+    except OSError as error:
+        raise KoiError("cannot read %s: %s" % (path, error.strerror)) from error

@@ -25,7 +25,7 @@ import pathlib
 import re
 from typing import BinaryIO, Callable
 
-from koidaemon.errors import BackendError, KoiError
+from koidaemon.errors import BackendError, InvalidRequest, KoiError
 
 READ_CHUNK = 1024 * 1024
 DIGEST_PATTERN = re.compile(r"^[0-9a-f]{64}$")
@@ -62,6 +62,18 @@ def image_name(file_name: str, digest: str) -> str:
     """The name an image is stored under on a KVM."""
     safe = re.sub(r"[^A-Za-z0-9._-]", "_", file_name)
     return "%s%s-%s" % (IMAGE_PREFIX, digest[:12], safe)
+
+
+def stored_image(images: list[dict], name: str) -> dict:
+    """The image called name, of those storage_list gives, to be inserted:
+    it has to be there, and whole."""
+    for image in images:
+        if image["name"] == name:
+            if image["partial"]:
+                raise InvalidRequest("%s was only partly uploaded, so it cannot be inserted"
+                                     % name)
+            return image
+    raise InvalidRequest("the KVM has no image called %s" % name)
 
 
 def file_digest(path: pathlib.Path) -> str:

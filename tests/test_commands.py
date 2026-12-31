@@ -13,14 +13,30 @@ def test_defaults_are_filled_in():
         "button": "left", "count": 1, "x": None, "y": None,
     }
     assert commands.validate("storage.insert", {"image": "/images/a.img"}) == {
-        "image": "/images/a.img", "upload": None, "mode": "stick", "writable": False,
+        "image": "/images/a.img", "upload": None, "stored": None, "mode": "stick",
+        "writable": False,
     }
     assert commands.validate("snapshot", None) == {"format": "png"}
 
 
 def test_commands_without_arguments():
-    for name in ("status", "storage.eject", "storage.status"):
+    for name in ("status", "storage.eject", "storage.status", "storage.list"):
         assert commands.validate(name, None) == {}
+
+
+def test_storage_delete_names_an_image_like_insert():
+    assert commands.validate("storage.delete", {"image": "/a.img"}) == {
+        "image": "/a.img", "upload": None, "stored": None}
+    assert commands.validate("storage.delete", {"upload": UPLOAD})["upload"] == UPLOAD
+    assert commands.validate("storage.delete", {"stored": "a.img"})["stored"] == "a.img"
+    for args, message in (({}, "needs one of image, upload, stored"),
+                          ({"image": "/a.img", "stored": "a.img"}, "needs one of"),
+                          ({"stored": 1}, "stored must be text"),
+                          ({"image": "a.img"}, "absolute path"),
+                          ({"upload": {**UPLOAD, "sha256": "ab"}}, "64 lowercase hex digits"),
+                          ({"image": "/a.img", "mode": "cdrom"}, "does not take mode")):
+        with pytest.raises(InvalidRequest, match=message):
+            commands.validate("storage.delete", args)
 
 
 def test_unknown_command():
@@ -155,9 +171,17 @@ def test_storage_insert_with_an_upload():
     assert args["upload"] == UPLOAD and args["image"] is None
 
 
+def test_storage_insert_by_stored_name():
+    args = commands.validate("storage.insert", {"stored": "a.iso", "mode": "cdrom"})
+    assert args["stored"] == "a.iso" and args["image"] is None and args["upload"] is None
+    assert commands.required_capability("storage.insert", args) == commands.STORAGE_CDROM
+    with pytest.raises(InvalidRequest, match="needs one of"):
+        commands.validate("storage.insert", {"stored": "a.iso", "upload": UPLOAD})
+
+
 @pytest.mark.parametrize("args, message", [
-    ({}, "needs either image or upload"),
-    ({"image": "/a", "upload": UPLOAD}, "needs either image or upload"),
+    ({}, "needs one of image, upload, stored"),
+    ({"image": "/a", "upload": UPLOAD}, "needs one of image, upload, stored"),
     ({"upload": "disk.img"}, "upload must be an object"),
     ({"upload": {**UPLOAD, "path": "/x"}}, "upload does not take path"),
     ({"upload": {"name": "disk.img", "size": 600}}, "upload needs sha256"),

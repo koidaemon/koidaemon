@@ -5,10 +5,10 @@
 """A backend with no KVM behind it, for trying koid and its clients.
 
 It does what a KVM would, in memory: it remembers what was typed, where
-the pointer is, which keys and buttons are held and what image is
-inserted, logs what each call was given, and draws all of that in its
-snapshots, so a client can see that its input arrived.  It is also the
-smallest complete backend, to read alongside docs/backends.md.
+the pointer is, which keys and buttons are held, what image is inserted
+and which were before, logs what each call was given, and draws most of
+that in its snapshots, so a client can see that its input arrived.  It is
+also the smallest complete backend, to read alongside docs/backends.md.
 
 Configuration:
 
@@ -31,7 +31,7 @@ from PIL import Image, ImageDraw
 from koidaemon import commands, keys
 from koidaemon.backends.base import Backend, Settings, Snapshot
 from koidaemon.errors import ConfigError
-from koidaemon.uploads import DiskImage, LocalImage
+from koidaemon.uploads import DiskImage, stored_image
 
 LOG = logging.getLogger(__name__)
 
@@ -63,6 +63,10 @@ class DummyBackend(Backend):
         self.held_buttons: list[str] = []
         # What storage_insert presented, as storage_status reports it.
         self.drive = {"inserted": False, "image": None, "mode": "stick", "writable": False}
+        # The images "stored" on the KVM, as name and size.  A real backend
+        # names them with uploads.image_name(); this one never reads an
+        # image, so has no digest to name it by.
+        self.images: dict[str, int] = {}
 
     @property
     def resource(self) -> str:
@@ -189,11 +193,14 @@ class DummyBackend(Backend):
     def storage_insert(self, image: DiskImage, mode: str, writable: bool) -> dict:
         # A real KVM would upload the image unless it had it already.  This
         # one never reads it, so a pushed image's contents are not sent;
-        # a local one must at least exist.
-        if isinstance(image, LocalImage):
-            image.size  # raises BackendError if it cannot be read
-        self._log("insert", image.name, mode, "writable" if writable else "read-only")
-        self.drive = {"inserted": True, "image": image.name, "mode": mode, "writable": writable}
+        # a local one must at least exist, or asking its size fails.
+        self.images[image.name] = image.size
+        return self.storage_insert_stored(image.name, mode, writable)
+
+    def storage_insert_stored(self, name: str, mode: str, writable: bool) -> dict:
+        stored_image(self.storage_list(), name)  # raises InvalidRequest if it is not there
+        self._log("insert", name, mode, "writable" if writable else "read-only")
+        self.drive = {"inserted": True, "image": name, "mode": mode, "writable": writable}
         return self.storage_status()
 
     def storage_eject(self) -> None:
@@ -203,6 +210,22 @@ class DummyBackend(Backend):
 
     def storage_status(self) -> dict:
         return dict(self.drive)
+
+    def storage_list(self) -> list[dict]:
+        return [{"name": name, "size": size, "partial": False,
+                 "inserted": name == self.drive["image"]} for name, size in self.images.items()]
+
+    def storage_delete(self, image: DiskImage) -> dict:
+        return self.storage_delete_stored(image.name)
+
+    def storage_delete_stored(self, name: str) -> dict:
+        if name not in self.images:
+            return {"deleted": False}
+        if self.drive["image"] == name:
+            self.storage_eject()
+        self._log("delete", name)
+        del self.images[name]
+        return {"deleted": True}
 
 
 def _describe_drive(drive: dict) -> str:

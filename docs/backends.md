@@ -41,6 +41,11 @@ it. Each capability needs its methods implemented
 | `storage.stick`, `storage.cdrom` | `storage_insert`, `storage_eject`, `storage_status` |
 | `kvm.reset` | `kvm_reset` |
 
+`storage_list`, `storage_delete`, `storage_delete_stored` and
+`storage_insert_stored` are optional: without them, `storage.list`,
+`storage.delete`, and `storage.delete` and `storage.insert` with `stored`
+are refused as unsupported.
+
 A command a backend cannot do in a particular case raises `Unsupported`;
 a KVM that fails raises `BackendError`.
 
@@ -78,6 +83,8 @@ KVM cannot tell without looking, not a configured or remembered size.
   stored on a KVM by their contents, so they are not uploaded twice. An
   image the target can write to is no longer what its name says, so do
   not reuse one that was presented writable.
+- `koidaemon.uploads.stored_image()`: finding an image to insert by its
+  stored name, refusing one that is missing or partial.
 - `koidaemon.images.jpeg_size()`: a JPEG's size without decoding it.
 - `koidaemon.websocket.WebSocket`: a small client with `send_text`,
   `send_binary`, messages to `on_message`, or kept for `receive()` with

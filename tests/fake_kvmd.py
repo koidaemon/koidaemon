@@ -91,6 +91,10 @@ class FakeKVMD:
         # requests for the drive's state.
         self.unlisted_reads = 1
         self._unlisted: dict[str, int] = {}
+        # A deleted image stays listed for as many, and until then cannot
+        # be uploaded again.
+        self.relisted_reads = 1
+        self._deleted: dict[str, tuple[int, dict]] = {}
 
         # A switch: its ports, and the active one, as kvmd names them.  None
         # for a KVM without one, which has no /api/switch.
@@ -336,6 +340,11 @@ class FakeKVMD:
             self._unlisted[name] -= 1
             if self._unlisted[name] < 0:
                 del self._unlisted[name]
+        for name, (reads, image) in list(self._deleted.items()):
+            if reads:
+                self._deleted[name] = (reads - 1, image)
+            else:
+                del self._deleted[name]
         if not self.msd_enabled:
             self._ok(handler, {"enabled": False, "online": False, "drive": None,
                                "storage": None})
@@ -348,10 +357,16 @@ class FakeKVMD:
                            "storage": {"images": self._listed_images(), "parts": {}}})
 
     def _listed_images(self) -> dict:
-        return {name: image for name, image in self.images.items() if name not in self._unlisted}
+        listed = {name: image for name, image in self.images.items()
+                  if name not in self._unlisted}
+        listed.update((name, image) for name, (_, image) in self._deleted.items())
+        return listed
 
     def _route_msd_write(self, handler, request) -> None:
         name = request.query["image"]
+        if name in self._deleted:
+            self._fail(handler, "MsdImageExistsError", "This image is already exists")
+            return
         expected = int(request.headers.get("Content-Length") or 0)
         if len(request.body) < expected:
             # The upload was cut short.  Like kvmd, drop it if asked to.
@@ -366,12 +381,19 @@ class FakeKVMD:
         self._ok(handler, {"image": {"name": name, "size": len(request.body), "written": 0}})
 
     def _route_msd_remove(self, handler, request) -> None:
+        if self.drive["connected"]:
+            self._fail(handler, "MsdConnectedError", "the drive is connected")
+            return
         name = request.query.get("image")
         if name not in self.images:
             self._fail(handler, "MsdUnknownImageError", "no such image")
             return
-        del self.images[name]
+        image = self.images.pop(name)
+        if self.relisted_reads:
+            self._deleted[name] = (self.relisted_reads, image)
         self.uploads.pop(name, None)
+        if self.drive["image"] == name:
+            self.drive["image"] = None
         self._ok(handler)
 
     def _route_msd_set_params(self, handler, request) -> None:
@@ -379,7 +401,7 @@ class FakeKVMD:
             self._fail(handler, "MsdConnectedError", "the drive is connected")
             return
         name = request.query.get("image")
-        if name not in self._listed_images():
+        if name not in self._listed_images() or name not in self.images:
             self._fail(handler, "MsdUnknownImageError", "no such image")
             return
         self.drive["image"] = name

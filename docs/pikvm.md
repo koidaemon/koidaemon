@@ -7,6 +7,10 @@ checked from the board as a stick and from the PiKVM as a CD. kvmd 4.10
 (a PiKVM v2) has the same API for everything koid uses; `status`,
 `storage.status` and the video check were run against one.
 
+`storage.list`, `storage.delete`, inserting an image by its stored name
+and deleting one the target could write to have not been tried on a
+PiKVM: they follow kvmd's source, and are tested against a fake kvmd.
+
 | | |
 |---|---|
 | Keyboard | yes |
@@ -129,7 +133,8 @@ kvmd:
 `storage.insert` uploads the image to the PiKVM's storage, then presents
 it:
 
-1. disconnects the drive if something is connected;
+1. disconnects the drive if something is connected, and deletes the image
+   it had if the target could write to it (see below);
 2. uploads the image, named `koid-<first 12 hex digits of its SHA-256>-<file name>`,
    unless an image with that name is already there, and waits for kvmd to
    list it (kvmd finds new images by watching its storage, so cannot use
@@ -140,6 +145,10 @@ it:
    kvmd drops it;
 3. sets it as a stick or CD, read-only or writable;
 4. connects the drive, and checks that kvmd did what was asked.
+
+With `stored`, the image is one the PiKVM has, so koid skips step 2, and
+checks that the image is there and complete before it disconnects
+anything.
 
 kvmd quietly ignores settings it cannot honour, such as presenting an
 image too big for a CD as one; koid checks the result and reports a
@@ -165,6 +174,22 @@ its settings (`start_cdrom` in `GET /api/system/otg_functions`), and
 until then kvmd accepts an image the target never sees. koid refuses to
 insert one while `online` is false.
 
-Uploaded images stay on the PiKVM, so inserting the same image again is
-quick. koid does not delete old ones; remove them in the PiKVM's web
-interface when its storage fills up.
+`storage.list` gives every image in kvmd's storage, those uploaded in the
+PiKVM's web interface too. One in a subdirectory, such as a mounted
+network share, has the directory in its name.
+
+An uploaded image the target could only read stays on the PiKVM, so
+inserting it again is quick. One that was presented writable may no
+longer be what its name says, so koid deletes it on `storage.eject`, on
+`release` and when another image replaces it, and uploads it afresh the
+next time. For the same reason it refuses to insert that copy again with
+`stored`. It goes by what kvmd says of its drive, so this also covers an
+image ejected in the web interface, as long as nothing else has been
+selected there since. koid only ever does this to images it uploaded, by
+their `koid-` names: any other is kept, written to or not.
+
+koid does not delete the images it keeps; remove them with `koictl
+storage delete`, which takes the image's file or, with `--stored`, its
+name in the list, or in the PiKVM's web interface when its storage fills
+up. Deleting one waits for kvmd to stop listing it, as until then
+kvmd refuses to upload another under its name.

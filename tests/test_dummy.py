@@ -13,7 +13,7 @@ from koidaemon import keys
 from koidaemon.backends.base import Settings
 from koidaemon.backends.dummy import DummyBackend
 from koidaemon.daemon import Daemon
-from koidaemon.errors import BackendError, ConfigError
+from koidaemon.errors import BackendError, ConfigError, InvalidRequest
 from koidaemon.uploads import LocalImage, PushedImage
 
 
@@ -78,6 +78,56 @@ def test_storage(tmp_path):
                       "writable": False}
     assert backend.storage_status() == status
     backend.storage_eject()
+    assert backend.storage_status()["inserted"] is False
+
+
+def test_list(tmp_path):
+    backend = dummy()
+    assert backend.storage_list() == []
+    for name in ("a.iso", "b.img"):
+        (tmp_path / name).write_bytes(b"xyz")
+        backend.storage_insert(LocalImage(tmp_path / name), "stick", False)
+    assert backend.storage_list() == [
+        {"name": "a.iso", "size": 3, "partial": False, "inserted": False},
+        {"name": "b.img", "size": 3, "partial": False, "inserted": True},
+    ]
+
+
+def test_delete(tmp_path):
+    image = tmp_path / "installer.iso"
+    image.write_bytes(b"x")
+    backend = dummy()
+    assert backend.storage_delete(LocalImage(image)) == {"deleted": False}
+    backend.storage_insert(LocalImage(image), "cdrom", False)
+    assert backend.storage_delete(LocalImage(image)) == {"deleted": True}
+    assert backend.storage_status()["inserted"] is False
+    assert not backend.holding
+    assert backend.storage_delete(LocalImage(image)) == {"deleted": False}
+
+
+def test_insert_by_stored_name(tmp_path):
+    image = tmp_path / "installer.iso"
+    image.write_bytes(b"x")
+    backend = dummy()
+    backend.storage_insert(LocalImage(image), "stick", False)
+    backend.storage_eject()
+    image.unlink()
+    status = backend.storage_insert_stored("installer.iso", "cdrom", False)
+    assert status == {"inserted": True, "image": "installer.iso", "mode": "cdrom",
+                      "writable": False}
+    with pytest.raises(InvalidRequest, match="no image called other.iso"):
+        backend.storage_insert_stored("other.iso", "cdrom", False)
+    assert backend.storage_status() == status
+
+
+def test_delete_by_stored_name(tmp_path):
+    image = tmp_path / "installer.iso"
+    image.write_bytes(b"x")
+    backend = dummy()
+    backend.storage_insert(LocalImage(image), "cdrom", False)
+    assert backend.storage_delete_stored("other.iso") == {"deleted": False}
+    assert backend.storage_delete_stored("installer.iso") == {"deleted": True}
+    assert backend.storage_list() == []
     assert backend.storage_status()["inserted"] is False
 
 

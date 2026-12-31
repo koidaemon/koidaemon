@@ -15,7 +15,8 @@ from koidaemon import images, keys
 from koidaemon.backends import pikvm
 from koidaemon.backends.base import Settings
 from koidaemon.errors import BackendError, ConfigError, InvalidRequest, Unsupported
-from koidaemon.uploads import MIN_CD_SIZE, LocalImage, PushedImage, SendImage, UploadError
+from koidaemon.uploads import (MIN_CD_SIZE, LocalImage, PushedImage, SendImage, UploadError,
+                               image_name)
 
 from fake_kvmd import FakeKVMD, make_jpeg
 from fakes import make_certificate
@@ -590,6 +591,40 @@ def test_storage_offline(kvmd, backend, image):
     assert kvmd.calls("msd/set_connected") == []
 
 
+def test_insert_by_stored_name(kvmd, backend, image):
+    kvmd.images["mine.iso"] = {"size": MIN_CD_SIZE, "complete": True}
+    insert(backend, image, "stick", False)
+    status = backend.storage_insert_stored("mine.iso", "cdrom", False)
+    assert status == {"inserted": True, "image": "mine.iso", "mode": "cdrom", "writable": False}
+    backend.storage_eject()
+    status = backend.storage_insert_stored(stored_name(image), "stick", False)
+    assert status["image"] == stored_name(image)
+    assert backend.holding
+    assert len(kvmd.calls("msd/write")) == 1
+
+
+@pytest.mark.parametrize("name, mode, message", [
+    ("missing.iso", "cdrom", "no image called missing.iso"),
+    ("cut short.iso", "cdrom", "only partly uploaded"),
+    ("tiny.iso", "cdrom", "tiny.iso is too small to be a CD"),
+])
+def test_insert_a_stored_image_that_cannot_be(kvmd, backend, image, name, mode, message):
+    kvmd.images["cut short.iso"] = {"size": MIN_CD_SIZE, "complete": False}
+    kvmd.images["tiny.iso"] = {"size": MIN_CD_SIZE - 1, "complete": True}
+    status = insert(backend, image, "stick", False)
+    with pytest.raises(InvalidRequest, match=message):
+        backend.storage_insert_stored(name, mode, False)
+    # The target keeps what it has.
+    assert backend.storage_status() == status
+
+
+def test_insert_a_stored_image_while_storage_is_offline(kvmd, backend):
+    kvmd.images["mine.iso"] = {"size": MIN_CD_SIZE, "complete": True}
+    kvmd.msd_online = False
+    with pytest.raises(BackendError, match="no mass storage drive on its USB gadget"):
+        backend.storage_insert_stored("mine.iso", "cdrom", False)
+
+
 def test_eject(kvmd, backend, image):
     insert(backend, image, "stick", False)
     backend.storage_eject()
@@ -597,9 +632,144 @@ def test_eject(kvmd, backend, image):
     assert backend.storage_status()["inserted"] is False
 
 
+def test_eject_keeps_an_image_the_target_could_only_read(kvmd, backend, image):
+    insert(backend, image, "stick", False)
+    backend.storage_eject()
+    assert list(kvmd.images) == [stored_name(image)]
+
+
+@pytest.mark.parametrize("let_go", ["storage_eject", "release"])
+def test_an_image_the_target_could_write_to_is_deleted(kvmd, backend, image, let_go):
+    insert(backend, image, "stick", True)
+    getattr(backend, let_go)()
+    assert kvmd.drive["connected"] is False
+    assert kvmd.images == {}
+    assert not backend.holding
+
+
+def test_replacing_an_image_the_target_could_write_to(kvmd, backend, image):
+    kvmd.images["mine.iso"] = {"size": MIN_CD_SIZE, "complete": True}
+    written = stored_name(image)
+    insert(backend, image, "stick", True)
+    image.write_bytes(b"\x01" * MIN_CD_SIZE)
+    insert(backend, image, "stick", True)
+    assert written not in kvmd.images
+    backend.storage_insert_stored("mine.iso", "cdrom", False)
+    assert list(kvmd.images) == ["mine.iso"]
+
+
+def test_an_image_the_target_could_write_to_is_uploaded_again(kvmd, backend, image):
+    kvmd.relisted_reads = 3
+    insert(backend, image, "stick", True)
+    insert(backend, image, "stick", False)
+    assert len(kvmd.calls("msd/write")) == 2
+
+
+def test_a_written_image_disconnected_in_the_web_interface(kvmd, backend, image):
+    insert(backend, image, "stick", True)
+    kvmd.drive["connected"] = False
+    insert(backend, image, "stick", False)
+    assert len(kvmd.calls("msd/write")) == 2
+
+
+def test_a_written_image_koid_did_not_upload_is_kept(kvmd, backend):
+    kvmd.images["mine.img"] = {"size": 5, "complete": True}
+    backend.storage_insert_stored("mine.img", "stick", True)
+    backend.storage_eject()
+    assert list(kvmd.images) == ["mine.img"]
+
+
+def test_a_stored_image_inserted_writable(kvmd, backend, image):
+    insert(backend, image, "stick", False)
+    status = backend.storage_insert_stored(stored_name(image), "stick", True)
+    # Once written to, it is not presented again.
+    with pytest.raises(BackendError, match="could write to koid-.*insert the image itself"):
+        backend.storage_insert_stored(stored_name(image), "stick", False)
+    assert backend.storage_status() == status
+    backend.storage_eject()
+    assert kvmd.images == {}
+
+
 def test_eject_when_nothing_is_inserted(kvmd, backend):
     backend.storage_eject()
     assert kvmd.calls("msd/set_connected") == []
+
+
+def test_list(kvmd, backend, image):
+    assert backend.storage_list() == []
+    kvmd.images["mine.iso"] = {"size": 5, "complete": True}
+    kvmd.images["cut short.img"] = {"size": 3, "complete": False}
+    insert(backend, image, "stick", False)
+    assert backend.storage_list() == [
+        {"name": "mine.iso", "size": 5, "partial": False, "inserted": False},
+        {"name": "cut short.img", "size": 3, "partial": True, "inserted": False},
+        {"name": stored_name(image), "size": MIN_CD_SIZE, "partial": False, "inserted": True},
+    ]
+    # kvmd still names the image once its drive is disconnected.
+    backend.storage_eject()
+    assert not any(stored["inserted"] for stored in backend.storage_list())
+
+
+def test_delete(kvmd, backend, image):
+    insert(backend, image, "stick", False)
+    assert backend.storage_delete(LocalImage(image)) == {"deleted": True}
+    assert kvmd.drive["connected"] is False
+    assert stored_name(image) not in kvmd.images
+    assert not backend.holding
+
+
+def test_an_image_can_be_inserted_again_once_deleted(kvmd, backend, image):
+    kvmd.relisted_reads = 3
+    insert(backend, image, "stick", False)
+    backend.storage_delete(LocalImage(image))
+    insert(backend, image, "stick", False)
+    assert len(kvmd.calls("msd/write")) == 2
+
+
+def test_a_deleted_image_kvmd_keeps_listing(kvmd, backend, image, monkeypatch):
+    monkeypatch.setattr(pikvm, "IMAGE_WAIT", 0.1)
+    kvmd.relisted_reads = 1000
+    insert(backend, image, "stick", False)
+    with pytest.raises(BackendError, match="still lists koid-.* after it was deleted"):
+        backend.storage_delete(LocalImage(image))
+
+
+def test_delete_while_another_image_is_presented(kvmd, backend, image, tmp_path):
+    insert(backend, image, "stick", False)
+    other = tmp_path / "other.img"
+    other.write_bytes(b"x" * pikvm.MIN_CD_SIZE)
+    insert(backend, other, "stick", False)
+    # kvmd would refuse it with an error of its own.
+    with pytest.raises(BackendError, match="eject that first"):
+        backend.storage_delete(LocalImage(image))
+    assert kvmd.calls("msd/remove") == []
+    # The target keeps what it has.
+    presented = image_name(other.name, hashlib.sha256(other.read_bytes()).hexdigest())
+    assert backend.storage_status()["image"] == presented
+    assert backend.holding
+    backend.storage_eject()
+    assert backend.storage_delete(LocalImage(image)) == {"deleted": True}
+    assert list(kvmd.images) == [presented]
+
+
+def test_delete_an_image_that_is_not_there(kvmd, backend, image):
+    assert backend.storage_delete(LocalImage(image)) == {"deleted": False}
+    assert kvmd.calls("msd/remove") == []
+
+
+def test_delete_by_stored_name(kvmd, backend, image):
+    kvmd.images["mine.iso"] = {"size": 5, "complete": True}
+    kvmd.images["cut short.img"] = {"size": 3, "complete": False}
+    insert(backend, image, "stick", False)
+    with pytest.raises(BackendError, match="eject that first"):
+        backend.storage_delete_stored("mine.iso")
+    assert backend.storage_delete_stored(stored_name(image)) == {"deleted": True}
+    assert not backend.holding
+    assert backend.storage_delete_stored("cut short.img") == {"deleted": True}
+    assert backend.storage_delete_stored("missing.img") == {"deleted": False}
+    assert list(kvmd.images) == ["mine.iso"]
+    assert backend.storage_delete_stored("mine.iso") == {"deleted": True}
+    assert kvmd.images == {}
 
 
 def test_status_with_nothing_inserted(backend):

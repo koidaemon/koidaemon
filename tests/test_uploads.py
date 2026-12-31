@@ -7,8 +7,9 @@ import io
 
 import pytest
 
-from koidaemon.errors import BackendError
-from koidaemon.uploads import CheckedReader, LocalImage, UploadError, file_digest, image_name
+from koidaemon.errors import BackendError, InvalidRequest
+from koidaemon.uploads import (CheckedReader, LocalImage, UploadError, file_digest, image_name,
+                               stored_image)
 
 
 def digest(data: bytes) -> str:
@@ -82,3 +83,13 @@ def test_drain_reads_what_is_left():
 def test_image_names_are_safe():
     name = image_name("My Disk (1).iso", "abcdef0123456789")
     assert name == "koid-abcdef012345-My_Disk__1_.iso"
+
+
+def test_stored_image():
+    whole = {"name": "a.iso", "size": 5, "partial": False, "inserted": False}
+    images = [{**whole, "name": "b.iso", "partial": True}, whole]
+    assert stored_image(images, "a.iso") is whole
+    with pytest.raises(InvalidRequest, match="b.iso was only partly uploaded"):
+        stored_image(images, "b.iso")
+    with pytest.raises(InvalidRequest, match="no image called c.iso"):
+        stored_image(images, "c.iso")

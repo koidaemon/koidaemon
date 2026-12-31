@@ -4,6 +4,7 @@
 
 """koictl against a real daemon with a recording backend, and koid itself."""
 
+import hashlib
 import json
 import os
 import pathlib
@@ -96,6 +97,54 @@ def test_push_file(socket_path, backend, monkeypatch, tmp_path):
     assert koictl(socket_path, "storage", "insert", "--push-file", "disk.img") == 0
     assert backend.calls == [("storage_insert", ("pushed", "disk.img", b"d" * 6000),
                               "stick", False)]
+
+
+def test_storage_delete_sends_an_absolute_path(socket_path, backend, monkeypatch, tmp_path,
+                                               capsys):
+    monkeypatch.chdir(tmp_path)
+    assert koictl(socket_path, "storage", "delete", "disk.img") == 0
+    assert backend.calls == [("storage_delete", tmp_path / "disk.img")]
+    assert json.loads(capsys.readouterr().out) == {"deleted": True}
+
+
+def test_storage_delete_describes_a_pushed_file(socket_path, backend, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "disk.img").write_bytes(b"d" * 6000)
+    assert koictl(socket_path, "storage", "delete", "--push-file", "disk.img") == 0
+    digest = hashlib.sha256(b"d" * 6000).hexdigest()
+    assert backend.calls == [("storage_delete", ("described", "disk.img", 6000, digest))]
+
+
+def test_storage_insert_by_stored_name(socket_path, backend, capsys):
+    assert koictl(socket_path, "storage", "insert", "--cdrom", "--stored", "koid-ab-a.iso") == 0
+    assert backend.calls == [("storage_insert_stored", "koid-ab-a.iso", "cdrom", False)]
+    assert json.loads(capsys.readouterr().out)["image"] == "koid-ab-a.iso"
+
+
+def test_storage_delete_by_stored_name(socket_path, backend, capsys):
+    assert koictl(socket_path, "storage", "delete", "--stored", "koid-ab-disk.img") == 0
+    assert backend.calls == [("storage_delete_stored", "koid-ab-disk.img")]
+    assert json.loads(capsys.readouterr().out) == {"deleted": True}
+
+
+@pytest.mark.parametrize("action", ["insert", "delete"])
+@pytest.mark.parametrize("argv, message", [
+    ([], "one of the arguments image --stored is required"),
+    (["--stored", "a.img", "a.img"], "not allowed with argument"),
+    (["--stored", "a.img", "--push-file"], "--push-file needs a file"),
+])
+def test_storage_commands_need_one_image(socket_path, backend, capsys, action, argv, message):
+    with pytest.raises(SystemExit) as stopped:
+        koictl(socket_path, "storage", action, *argv)
+    assert stopped.value.code == 2
+    assert message in capsys.readouterr().err
+    assert backend.calls == []
+
+
+def test_storage_list(socket_path, backend, capsys):
+    backend.stored = [{"name": "a.iso", "size": 600, "partial": False, "inserted": True}]
+    assert koictl(socket_path, "storage", "list") == 0
+    assert json.loads(capsys.readouterr().out) == {"images": backend.stored}
 
 
 def test_push_file_that_is_missing(socket_path, backend, tmp_path, capsys):

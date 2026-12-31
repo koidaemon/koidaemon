@@ -1,6 +1,6 @@
 # jetkvm
 
-For [JetKVM](https://jetkvm.com). koid talks to the JetKVM itself, over WebRTC, as the JetKVM's web interface does. Tested with firmware 0.5.10 on a board with a 1920x1080 Linux console: `status`, `snapshot`, `keyboard`, `storage` (a stick the board could read, ejected again by `release`) and `release`. The mouse accepted moves, but a text console shows no pointer, so clicks and scrolling are tested only against a fake JetKVM that follows the 0.5.10 firmware source.
+For [JetKVM](https://jetkvm.com). koid talks to the JetKVM itself, over WebRTC, as the JetKVM's web interface does. Tested with firmware 0.5.10 on a board with a 1920x1080 Linux console: `status`, `snapshot`, `keyboard`, `storage` (a stick the board could read, ejected again by `release`) and `release`. The mouse accepted moves, but a text console shows no pointer, so clicks and scrolling are tested only against a fake JetKVM that follows the 0.5.10 firmware source. So are `storage.list`, `storage.delete` and inserting an image by its stored name.
 
 | | |
 |---|---|
@@ -54,7 +54,7 @@ The session carries two data channels (and video, for a snapshot): `rpc`, with J
 | `snapshot` | the next decoded frame of the video |
 | `keyboard.*` | keyboard macros on `hidrpc` |
 | `mouse.*` | absolute pointer reports on `hidrpc`; the wheel is `wheelReport` on `rpc`, as firmware 0.5.10 has no wheel message on `hidrpc` |
-| `storage.*` | `listStorageFiles`, `startStorageFileUpload` and an HTTP POST to `/storage/upload`, `mountWithStorage`, `unmountImage`, `getVirtualMediaState` |
+| `storage.*` | `listStorageFiles`, `startStorageFileUpload` and an HTTP POST to `/storage/upload`, `mountWithStorage`, `unmountImage`, `getVirtualMediaState`, `deleteStorageFile` |
 
 The JetKVM runs a keyboard macro itself, step by step, and says when it has finished. So koid sends `keyboard.type` as one macro (or one per 512 characters) instead of a request per key, and the command returns once the text is typed. Each key is held for 20 ms and released for 20 ms, as when the web interface pastes text: 40 ms a character, whatever the network. `keyboard.type` types the text as given: keys held with `keyboard.down` are let go while it types and pressed again after. Macros send whole keyboard reports, which the JetKVM does not release on its own, so `keyboard.down` holds a key until `keyboard.up`.
 
@@ -70,8 +70,12 @@ With no signal from the target, `snapshot` fails with "no video signal from the 
 2. ejects whatever is presented, since the JetKVM will not mount over it;
 3. mounts the image as a stick or CD, and checks that the JetKVM did.
 
+With `stored`, the image is one the JetKVM has, so koid uploads nothing, and checks that the image is there and whole before it ejects anything.
+
 The JetKVM presents images read-only, so a writable stick is refused. A CD image must be at least 600 KiB, as Linux's USB gadget refuses anything smaller.
 
 Changing between stick and CD makes the JetKVM rebind its USB device, so the target sees the keyboard and mouse unplugged and plugged in again too.
 
-Uploaded images stay on the JetKVM, so inserting the same image again is quick. koid does not delete old ones; remove them in the JetKVM's web interface when its storage fills up.
+`storage.list` gives every file in the JetKVM's storage, those uploaded in its web interface too. The JetKVM adds `.incomplete` to the name of an image until it has all of it.
+
+Uploaded images stay on the JetKVM, so inserting the same image again is quick. koid does not delete old ones by itself; remove them with `koictl storage delete`, which takes the image's file or, with `--stored`, its name in the list, or in the JetKVM's web interface when its storage fills up. `storage.delete` ejects the image first if the JetKVM presents it. Given the file, it also deletes an upload of it that stopped part way; given a name, only the file of exactly that name.

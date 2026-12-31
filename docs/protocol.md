@@ -259,11 +259,17 @@ Needs `storage.stick`, or `storage.cdrom` for a CD.
 |---|---|---|
 | `image` | string | absolute path of the image on the machine running koid |
 | `upload` | object | instead of `image`: the image the client will send, as `{"name": "disk.img", "size": 1048576, "sha256": "<64 hex digits>"}` |
+| `stored` | string | instead of `image`: the `name` in `storage.list` of an image the KVM has stored |
 | `mode` | `stick` or `cdrom` | optional; default `stick` |
 | `writable` | true or false | optional; default false; sticks only |
 
-Give either `image` or `upload`. With `upload`, the `name` is a file name
-only, with no directory; see "Pushing a storage image" above.
+Give one of `image`, `upload` and `stored`. With `upload`, the `name` is a
+file name only, with no directory; see "Pushing a storage image" above.
+With `stored`, koid needs no file and sends nothing to the KVM. It can be
+any image in the list, including one koid did not upload, but not a
+partial one: that, or a name not in the list, is refused as `invalid`,
+and what was presented before stays. A backend that cannot do this
+refuses it as `unsupported`.
 
 Replaces whatever was presented before. Returns the same as
 `storage.status`.
@@ -273,6 +279,11 @@ Replaces whatever was presented before. Returns the same as
 Needs `storage.stick` or `storage.cdrom`. Disconnects the drive; nothing
 happens if nothing is presented.
 
+The KVM keeps its copy of the image. The exception is one koid uploaded
+that was presented writable, which may no longer be what its name says: a
+PiKVM's is deleted, here, on `release` and when `storage.insert` replaces
+it, even if it was inserted with `stored`.
+
 ### storage.status
 
 Needs `storage.stick` or `storage.cdrom`:
@@ -280,6 +291,46 @@ Needs `storage.stick` or `storage.cdrom`:
 ```json
 {"inserted": true, "image": "koid-0123456789ab-installer.iso", "mode": "cdrom", "writable": false}
 ```
+
+### storage.list
+
+Needs `storage.stick` or `storage.cdrom`. Lists the images the KVM has
+stored, those koid uploaded and any others:
+
+```json
+{"images": [{"name": "koid-0123456789ab-installer.iso", "size": 734003200, "partial": false, "inserted": true}]}
+```
+
+`name` is what the KVM calls the image, as in `storage.status`, and
+`size` is in bytes. `partial` is true for an image whose upload stopped
+part way or is still going; its `size` is then what has arrived so far.
+`inserted` is true for the image being presented to the target. A backend
+that cannot list images refuses it as `unsupported`.
+
+### storage.delete
+
+Needs `storage.stick` or `storage.cdrom`.
+
+| Argument | Type | |
+|---|---|---|
+| `image` | string | absolute path of the image on the machine running koid |
+| `upload` | object | instead of `image`: the image's `name`, `size` and `sha256`, as for `storage.insert` |
+| `stored` | string | instead of `image`: the image's `name` in `storage.list` |
+
+Give one of `image`, `upload` and `stored`. With `image` or `upload`, the
+image is named the same way as when it was inserted: deletes the copy of
+it that the KVM keeps after `storage.insert`, and any upload of it that
+stopped part way. With `upload`, koid never asks for the contents.
+
+With `stored`, deletes the image of exactly that name, partial or not.
+**It can be any image in the list, including one koid did not upload.**
+
+An image being presented is ejected first. Other images are left alone.
+Returns `{"deleted": true}`, or `false` if the KVM had no such image.
+
+A KVM that cannot delete one image while it presents another, such as a
+PiKVM, fails instead: eject first. A backend that cannot delete images
+refuses it as `unsupported`.
 
 ### kvm.reset
 

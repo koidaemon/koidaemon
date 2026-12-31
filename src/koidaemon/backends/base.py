@@ -201,8 +201,34 @@ class Backend:
         are only to be read (with open()) if the KVM does not have it."""
         raise Unsupported("%s cannot emulate USB storage" % self.name)
 
+    def storage_insert_stored(self, name: str, mode: str, writable: bool) -> dict:
+        """Present the image storage_list gives this name, whoever put it
+        there.  koidaemon.uploads.stored_image() refuses one that is not
+        there or is partial.  Returns the same as storage_insert."""
+        raise Unsupported("%s cannot insert images by their stored name" % self.name)
+
     def storage_eject(self) -> None:
         raise Unsupported("%s cannot emulate USB storage" % self.name)
 
     def storage_status(self) -> dict:
         raise Unsupported("%s cannot emulate USB storage" % self.name)
+
+    def storage_list(self) -> list[dict]:
+        """The images the KVM has stored, whoever put them there, each as
+        {"name": what the KVM calls it, "size": in bytes, "partial":
+        whether its upload stopped part way or is still going, "inserted":
+        whether it is presented now}."""
+        raise Unsupported("%s cannot list stored images" % self.name)
+
+    def storage_delete(self, image: DiskImage) -> dict:
+        """Delete the KVM's stored copy of an image, and any upload of it
+        that stopped part way, ejecting it first if it is presented.
+        Only the image's name, size and digest are used, never its
+        contents.  Returns {"deleted": whether there was anything}."""
+        raise Unsupported("%s cannot delete stored images" % self.name)
+
+    def storage_delete_stored(self, name: str) -> dict:
+        """Delete the image storage_list gives this name, partial or not
+        and whoever put it there, ejecting it first if it is presented.
+        Returns the same as storage_delete."""
+        raise Unsupported("%s cannot delete images by their stored name" % self.name)

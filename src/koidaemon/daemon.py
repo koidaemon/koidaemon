@@ -26,7 +26,8 @@ docs/protocol.md lists the commands.
 storage.insert with "upload" instead of "image" has the client send the
 image's contents: if the KVM needs them, koid answers {"ok": true,
 "send": SIZE} first, the client sends exactly SIZE bytes, and koid then
-sends the reply.
+sends the reply.  storage.delete takes "upload" too, but never asks for
+the contents.
 """
 
 from __future__ import annotations
@@ -183,6 +184,19 @@ class _Device:
             self._holder = None
 
 
+def _no_contents(size: int):
+    raise InvalidRequest("storage.delete does not take an image's contents")
+
+
+def _described_image(args: dict) -> LocalImage | PushedImage:
+    """The image storage.delete names: one koid can read, or one the
+    client describes and never sends."""
+    if args["upload"] is None:
+        return LocalImage(pathlib.Path(args["image"]))
+    upload = args["upload"]
+    return PushedImage(upload["name"], upload["size"], upload["sha256"], _no_contents)
+
+
 class Daemon:
     """Runs commands on targets.  handle() works without a socket."""
 
@@ -320,6 +334,12 @@ class Daemon:
             backend.storage_eject()
         elif name == "storage.status":
             return backend.storage_status()
+        elif name == "storage.list":
+            return {"images": backend.storage_list()}
+        elif name == "storage.delete":
+            if args["stored"] is not None:
+                return backend.storage_delete_stored(args["stored"])
+            return backend.storage_delete(_described_image(args))
         elif name == "kvm.reset":
             backend.kvm_reset()
         else:
@@ -328,6 +348,8 @@ class Daemon:
         return {}
 
     def _insert(self, backend: Backend, args: dict, receive) -> dict:
+        if args["stored"] is not None:
+            return backend.storage_insert_stored(args["stored"], args["mode"], args["writable"])
         if args["upload"] is None:
             image = LocalImage(pathlib.Path(args["image"]))
             return backend.storage_insert(image, args["mode"], args["writable"])

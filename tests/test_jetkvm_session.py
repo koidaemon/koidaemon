@@ -456,9 +456,35 @@ def test_too_little_space(fake, backend, image):
     assert "startStorageFileUpload" not in fake.calls
 
 
+def test_insert_by_stored_name(fake, backend, image):
+    fake.files["mine.iso"] = bytearray(MIN_CD_SIZE)
+    backend.storage_insert(LocalImage(image), "stick", False)
+    fake.calls.clear()
+    status = backend.storage_insert_stored("mine.iso", "cdrom", False)
+    assert status == {"inserted": True, "image": "mine.iso", "mode": "cdrom", "writable": False}
+    assert backend.holding
+    assert "startStorageFileUpload" not in fake.calls
+
+
+def test_insert_a_stored_image_that_cannot_be(fake, backend, image):
+    fake.files["tiny.iso"] = bytearray(5)
+    fake.files["cut short.iso.incomplete"] = bytearray(MIN_CD_SIZE)
+    status = backend.storage_insert(LocalImage(image), "stick", False)
+    for name, message in (("missing.iso", "no image called missing.iso"),
+                          ("cut short.iso", "no image called cut short.iso"),
+                          ("cut short.iso.incomplete", "only partly uploaded"),
+                          ("tiny.iso", "tiny.iso is too small to be a CD")):
+        with pytest.raises(InvalidRequest, match=message):
+            backend.storage_insert_stored(name, "cdrom", False)
+    # The target keeps what it has.
+    assert backend.storage_status() == status
+
+
 def test_writable_is_refused(fake, backend, image):
     with pytest.raises(Unsupported, match="read-only"):
         backend.storage_insert(LocalImage(image), "stick", True)
+    with pytest.raises(Unsupported, match="read-only"):
+        backend.storage_insert_stored("mine.iso", "stick", True)
     assert fake.sessions == 0
 
 
@@ -482,6 +508,66 @@ def test_eject(fake, backend, image):
                                         "writable": False}
     backend.storage_eject()
     assert fake.calls.count("unmountImage") == 1
+
+
+def test_list(fake, backend, image):
+    assert backend.storage_list() == []
+    fake.files["mine.iso"] = bytearray(5)
+    fake.files["cut short.img.incomplete"] = bytearray(3)
+    backend.storage_insert(LocalImage(image), "stick", False)
+    size = image.stat().st_size
+    assert backend.storage_list() == [
+        {"name": "mine.iso", "size": 5, "partial": False, "inserted": False},
+        {"name": "cut short.img.incomplete", "size": 3, "partial": True, "inserted": False},
+        {"name": stored_name(image), "size": size, "partial": False, "inserted": True},
+    ]
+    backend.storage_eject()
+    assert not any(stored["inserted"] for stored in backend.storage_list())
+
+
+def test_delete(fake, backend, image):
+    backend.storage_insert(LocalImage(image), "stick", False)
+    assert backend.storage_delete(LocalImage(image)) == {"deleted": True}
+    assert fake.files == {}
+    assert fake.mounted is None
+    assert not backend.holding
+    assert fake.calls.index("unmountImage") < fake.calls.index("deleteStorageFile")
+
+
+def test_delete_while_another_image_is_presented(fake, backend, image):
+    fake.files["other.img"] = bytearray(10)
+    fake.files[stored_name(image)] = bytearray(image.read_bytes())
+    fake.mounted = {"source": "Storage", "mode": "Disk", "filename": "other.img", "size": 10}
+    assert backend.storage_delete(LocalImage(image)) == {"deleted": True}
+    assert list(fake.files) == ["other.img"]
+    assert fake.mounted["filename"] == "other.img"
+
+
+def test_delete_a_partial_upload(fake, backend, image):
+    fake.files[stored_name(image) + ".incomplete"] = bytearray(b"some")
+    assert backend.storage_delete(LocalImage(image)) == {"deleted": True}
+    assert fake.files == {}
+
+
+def test_delete_by_stored_name(fake, backend, image):
+    name = stored_name(image)
+    fake.files["mine.iso"] = bytearray(5)
+    fake.files[name + ".incomplete"] = bytearray(b"some")
+    backend._run(lambda session: session.call("mountWithStorage", filename="mine.iso",
+                                              mode="Disk"))
+    # Only the file of exactly that name.
+    assert backend.storage_delete_stored(name) == {"deleted": False}
+    assert backend.storage_delete_stored(name + ".incomplete") == {"deleted": True}
+    assert fake.mounted["filename"] == "mine.iso"
+    assert backend.storage_delete_stored("mine.iso") == {"deleted": True}
+    assert fake.files == {}
+    assert fake.mounted is None
+
+
+def test_delete_an_image_that_is_not_there(fake, backend, image):
+    fake.files["other.img"] = bytearray(10)
+    assert backend.storage_delete(LocalImage(image)) == {"deleted": False}
+    assert "deleteStorageFile" not in fake.calls
 
 
 # ----------------------------------------------------------------------

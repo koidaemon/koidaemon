@@ -45,6 +45,8 @@ STORAGE_MODES = ("stick", "cdrom")
 MAX_CLICKS = 10
 MAX_SCROLL = 100
 MAX_IMAGE_NAME = 255
+# The arguments that name an image, of which a command takes one.
+IMAGE_ARGUMENTS = ("image", "upload", "stored")
 UPLOAD_FIELDS = {"name": str, "size": int, "sha256": str}
 
 
@@ -120,12 +122,20 @@ COMMANDS = {command.name: command for command in (
         Argument("image", str, "absolute path of the image, readable by koid"),
         Argument("upload", dict, "the image's name, size and sha256, for a client that "
                                  "sends its contents instead of a path"),
+        Argument("stored", str, "the name in storage.list of an image the KVM has"),
         Argument("mode", str, "as a USB stick or a CD drive", default="stick",
                  choices=STORAGE_MODES),
         Argument("writable", bool, "let the target write to it (sticks only)", default=False),
     )),
     Command("storage.eject", "disconnect the emulated USB drive", ANY_STORAGE),
     Command("storage.status", "what the emulated USB drive is presenting", ANY_STORAGE),
+    Command("storage.list", "the disk images the KVM has stored", ANY_STORAGE),
+    Command("storage.delete", "delete the KVM's stored copy of a disk image", ANY_STORAGE, (
+        Argument("image", str, "absolute path of the image, readable by koid"),
+        Argument("upload", dict, "the image's name, size and sha256, for a client that "
+                                 "cannot give a path koid can read"),
+        Argument("stored", str, "the image's name in storage.list"),
+    )),
 
     Command("kvm.reset", "reset the KVM device itself, not the target", KVM_RESET),
 )}
@@ -208,13 +218,15 @@ def _check_meaning(name: str, args: dict) -> None:
     if name == "mouse.scroll" and abs(args["notches"]) > MAX_SCROLL:
         raise InvalidRequest("notches must be within ±%d" % MAX_SCROLL)
 
-    if name == "storage.insert":
-        if (args["image"] is None) == (args["upload"] is None):
-            raise InvalidRequest("storage.insert needs either image or upload")
+    if name in ("storage.insert", "storage.delete"):
+        choices = [choice for choice in IMAGE_ARGUMENTS if choice in args]
+        if sum(args[choice] is not None for choice in choices) != 1:
+            raise InvalidRequest("%s needs one of %s" % (name, ", ".join(choices)))
         if args["image"] is not None and not os.path.isabs(args["image"]):
             raise InvalidRequest("image must be an absolute path (koid resolves it, not koictl)")
         if args["upload"] is not None:
             _check_upload(args["upload"])
+    if name == "storage.insert":
         if args["mode"] == "cdrom" and args["writable"]:
             raise InvalidRequest("a CD drive cannot be writable")
 

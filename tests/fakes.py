@@ -55,6 +55,8 @@ class RecordingBackend(Backend):
         # much to read at a time.
         self.has_image = False
         self.read_size = 4096
+        # What storage_list answers.
+        self.stored: list[dict] = []
 
     @property
     def resource(self) -> str:
@@ -125,8 +127,28 @@ class RecordingBackend(Backend):
         self._record("storage_insert", seen, mode, writable)
         return {"inserted": True, "image": image.name, "mode": mode, "writable": writable}
 
+    def storage_insert_stored(self, name, mode, writable):
+        self._record("storage_insert_stored", name, mode, writable)
+        return {"inserted": True, "image": name, "mode": mode, "writable": writable}
+
     def storage_eject(self):
         self._record("storage_eject")
+
+    def storage_list(self):
+        self._record("storage_list")
+        return self.stored
+
+    def storage_delete(self, image):
+        if isinstance(image, LocalImage):
+            seen = image.path
+        else:
+            seen = ("described", image.name, image.size, image.digest())
+        self._record("storage_delete", seen)
+        return {"deleted": True}
+
+    def storage_delete_stored(self, name):
+        self._record("storage_delete_stored", name)
+        return {"deleted": True}
 
     def storage_status(self):
         self._record("storage_status")
