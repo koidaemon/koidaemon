@@ -935,5 +935,8 @@ class JetKVMBackend(Backend):
         name = image_name(image.name, image.digest())
         return self._run(self._delete, (name, name + PARTIAL))
 
+    def storage_delete_stored(self, name: str) -> dict:
+        return self._run(self._delete, (name,))
+
     def storage_status(self) -> dict:
         return self._run(self._state)

@@ -523,6 +523,21 @@ def test_delete_a_partial_upload(fake, backend, image):
     assert fake.files == {}
 
 
+def test_delete_by_stored_name(fake, backend, image):
+    name = stored_name(image)
+    fake.files["mine.iso"] = bytearray(5)
+    fake.files[name + ".incomplete"] = bytearray(b"some")
+    backend._run(lambda session: session.call("mountWithStorage", filename="mine.iso",
+                                              mode="Disk"))
+    # Only the file of exactly that name.
+    assert backend.storage_delete_stored(name) == {"deleted": False}
+    assert backend.storage_delete_stored(name + ".incomplete") == {"deleted": True}
+    assert fake.mounted["filename"] == "mine.iso"
+    assert backend.storage_delete_stored("mine.iso") == {"deleted": True}
+    assert fake.files == {}
+    assert fake.mounted is None
+
+
 def test_delete_an_image_that_is_not_there(fake, backend, image):
     fake.files["other.img"] = bytearray(10)
     assert backend.storage_delete(LocalImage(image)) == {"deleted": False}
