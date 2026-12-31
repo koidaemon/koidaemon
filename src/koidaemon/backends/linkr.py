@@ -264,6 +264,8 @@ class LinkrBackend(Backend):
                 self._view = None
         with self._http_lock:
             self._drop_connection()
+        if self.storage is not None:
+            self.storage.close()
 
     # ------------------------------------------------------------------
     # HTTP

@@ -1245,6 +1245,68 @@ def test_a_token_refused_late_is_not_replaced_twice(device, storage_backend):
     assert device.logins == 2
 
 
+@pytest.fixture
+def kept_open(tmp_path):
+    """A Linkr that keeps connections open, and a backend for it."""
+    with FakeLinkr(keep_alive=True) as device:
+        (tmp_path / "password").write_text(device.password + "\n")
+        backend = make_backend(tmp_path, device.url, password_file="password")
+        yield device, backend
+        device.let_go.set()
+        backend.close()
+
+
+def test_storage_requests_share_one_connection(kept_open):
+    # boardswarm asks for the status every 18 seconds, and keys and the
+    # mouse wait for the answer.
+    device, backend = kept_open
+    for _ in range(3):
+        backend.storage_status()
+    assert device.connections == 1
+    assert device.logins == 1
+
+
+def test_a_storage_connection_closed_while_idle_is_replaced(kept_open):
+    device, backend = kept_open
+    backend.storage_status()
+    device.close_quietly = True
+    backend.storage_status()
+    before = device.connections
+    calls = len(device.storage_calls)
+    assert backend.storage_status()["inserted"] is False
+    # Sent once, on a new connection, with the same login.
+    assert len(device.storage_calls) == calls + 1
+    assert device.connections == before + 1
+    assert device.logins == 1
+
+
+def test_a_viewer_does_not_wait_for_a_slow_mount(kept_open):
+    device, backend = kept_open
+    device.images["disk.img"] = b"disk"
+    storage = backend.storage
+    storage.images()
+    device.hold_path = "/api/storage/mount"
+    mounting = threading.Thread(target=storage.mount, args=("disk.img",))
+    mounting.start()
+    assert device.held.wait(5)
+    assert storage.video_codec() == 0
+    assert mounting.is_alive() and not device.mounted
+    device.let_go.set()
+    mounting.join(5)
+    assert device.mounted == "disk.img"
+    # The mount kept the first connection, so the viewer took a second.
+    assert device.connections == 2
+
+
+def test_closing_the_backend_closes_the_storage_connection(kept_open):
+    _device, backend = kept_open
+    backend.storage_status()
+    [connection] = backend.storage._idle
+    backend.close()
+    assert connection.sock is None
+    assert backend.storage._idle == []
+
+
 def test_eject(tmp_path, device, storage_backend):
     storage_backend.storage_insert(local_image(tmp_path, 100), "stick", True)
     storage_backend.storage_eject()

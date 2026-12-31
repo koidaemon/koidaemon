@@ -19,13 +19,13 @@ koidaemon.backends.linkr_video).
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import logging
 import tempfile
 import threading
 import time
-import urllib.error
-import urllib.request
+import urllib.parse
 from typing import BinaryIO, Callable
 
 from koidaemon.errors import BackendError
@@ -195,23 +195,56 @@ class LinkrStorage:
         # logs in again, so two threads doing so at once would undo each
         # other's.
         self._login_lock = threading.Lock()
+        # Connections with no request on them, kept open: a TLS handshake
+        # with a Linkr takes over half a second.  Commands and viewers make
+        # requests at the same time, and a mount takes seconds, so each
+        # request has a connection to itself rather than wait for another.
+        self._idle: list[http.client.HTTPConnection] = []
+        self._idle_lock = threading.Lock()
+
+    def close(self) -> None:
+        """Close the connections kept open."""
+        with self._idle_lock:
+            idle, self._idle = self._idle, []
+        for connection in idle:
+            connection.close()
 
     # -- HTTP ------------------------------------------------------------
 
+    def _new_connection(self) -> http.client.HTTPConnection:
+        parts = urllib.parse.urlsplit(self.url)
+        if parts.scheme == "https":
+            return http.client.HTTPSConnection(parts.hostname, parts.port,
+                                               timeout=self.timeout, context=self._tls)
+        return http.client.HTTPConnection(parts.hostname, parts.port, timeout=self.timeout)
+
     def _send_request(self, method: str, path: str, data: bytes | None,
                       headers: dict) -> tuple[int, bytes]:
-        """Send one request; its status and body."""
-        request = urllib.request.Request(self.url + path, data, headers, method=method)
-        try:
-            with urllib.request.urlopen(request, timeout=self.timeout,
-                                        context=self._tls) as response:
-                return response.status, response.read()
-        except urllib.error.HTTPError as error:
-            with error:
-                return error.code, b""
-        except (urllib.error.URLError, OSError) as error:
-            reason = getattr(error, "reason", error)
-            raise BackendError("cannot reach %s: %s" % (self.url, reason)) from error
+        """Send one request, on a connection kept from an earlier one if
+        any is idle; its status and body."""
+        target = urllib.parse.urlsplit(self.url).path + path
+        while True:
+            with self._idle_lock:
+                kept = self._idle.pop() if self._idle else None
+            connection = kept or self._new_connection()
+            try:
+                connection.request(method, target, data, headers)
+                response = connection.getresponse()
+                status, raw = response.status, response.read()
+            except (http.client.HTTPException, OSError) as error:
+                connection.close()
+                # The Linkr closed the connection while it was idle and
+                # answered nothing, so it did nothing either: try another.
+                if kept is not None and isinstance(
+                        error, (http.client.RemoteDisconnected, ConnectionResetError,
+                                BrokenPipeError)):
+                    continue
+                raise BackendError("cannot reach %s: %s" % (self.url, error)) from error
+            if connection.sock is not None:
+                # Not one the Linkr said it would close.
+                with self._idle_lock:
+                    self._idle.append(connection)
+            return status, raw
 
     def _request(self, method: str, path: str, body: dict | None = None,
                  jwt: str | None = None) -> dict:

@@ -162,6 +162,13 @@ after its press came 0.7 seconds later, long enough for the target to
 repeat the key some ten times. If the Linkr closes the connection while
 it is idle, koid sends the request again on a new one.
 
+The private API's connections are kept open in the same way. On 1.8.0 a
+handshake took 0.6 seconds, and 1.3 while someone watched the video. With
+two new connections for each `storage.status`, keys and the mouse waited
+2.5 to 2.7 seconds for it, and with one kept open, less than 0.1. A
+request that finds every connection in use, for one by a mount, opens
+another rather than wait.
+
 **At most five requests a second.** A 1.6.0 Linkr answers a sixth
 request to its public API within a second with HTTP 429, "Too many
 requests", and does nothing. koid waits before a request that would be
