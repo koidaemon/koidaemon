@@ -47,7 +47,8 @@ from koidaemon import commands, keys, tls
 from koidaemon.backends.base import Backend, Settings, Snapshot
 from koidaemon.errors import BackendError, ConfigError, InvalidRequest, Unsupported
 from koidaemon.images import jpeg_size
-from koidaemon.uploads import MIN_CD_SIZE, DiskImage, UploadError, image_name
+from koidaemon.uploads import (MIN_CD_SIZE, DiskImage, UploadError, image_name,
+                               stored_image)
 from koidaemon.websocket import WebSocket, WebSocketError
 
 LOG = logging.getLogger(__name__)
@@ -471,6 +472,14 @@ class PiKVMBackend(Backend):
             raise Unsupported("this PiKVM has no mass storage drive enabled")
         return state
 
+    def _online_msd(self) -> dict:
+        state = self._msd()
+        if not state.get("online"):
+            # kvmd would take the image, but the target would see no drive.
+            raise BackendError("%s has no mass storage drive on its USB gadget (on a "
+                               "GL.iNet, turn on virtual media)" % self.url)
+        return state
+
     def _disconnect(self, state: dict) -> None:
         drive = state.get("drive") or {}
         if drive.get("connected"):
@@ -505,17 +514,10 @@ class PiKVMBackend(Backend):
             pass
 
     def storage_insert(self, image: DiskImage, mode: str, writable: bool) -> dict:
-        # kvmd would fail with a bare HTTP 500.
-        if mode == "cdrom" and image.size < MIN_CD_SIZE:
-            raise InvalidRequest("%s is too small to be a CD: the PiKVM needs at least %d KiB"
-                                 % (image.name, MIN_CD_SIZE // 1024))
+        _check_cd_size(image.name, image.size, mode)
         digest = image.digest()
 
-        state = self._msd()
-        if not state.get("online"):
-            # kvmd would take the image, but the target would see no drive.
-            raise BackendError("%s has no mass storage drive on its USB gadget (on a "
-                               "GL.iNet, turn on virtual media)" % self.url)
+        state = self._online_msd()
         self._disconnect(state)
 
         name = image_name(image.name, digest)
@@ -523,7 +525,17 @@ class PiKVMBackend(Backend):
         if name not in stored or not stored[name].get("complete", True):
             self._upload(image, name)
             self._wait_for_image(name)
+        return self._present(name, image.name, mode, writable)
 
+    def storage_insert_stored(self, name: str, mode: str, writable: bool) -> dict:
+        state = self._online_msd()
+        image = stored_image(_listed(state), name)
+        _check_cd_size(name, image["size"], mode)
+        self._disconnect(state)
+        return self._present(name, name, mode, writable)
+
+    def _present(self, name: str, shown: str, mode: str, writable: bool) -> dict:
+        """Connect the drive with a stored image; errors call it shown."""
         cdrom = mode == "cdrom"
         params = {
             "image": name,
@@ -541,10 +553,10 @@ class PiKVMBackend(Backend):
             raise BackendError("the PiKVM did not connect %s" % name)
         if status["mode"] != mode:
             raise BackendError("the PiKVM would not present %s as a %s"
-                               " (too big for a CD?)" % (image.name, mode))
+                               " (too big for a CD?)" % (shown, mode))
         if status["writable"] != writable:
             raise BackendError("the PiKVM would not make %s %s"
-                               % (image.name, "writable" if writable else "read-only"))
+                               % (shown, "writable" if writable else "read-only"))
         return status
 
     def _wait_for_image(self, name: str) -> None:
@@ -580,11 +592,7 @@ class PiKVMBackend(Backend):
         self._inserted = False
 
     def storage_list(self) -> list[dict]:
-        state = self._msd()
-        presented = _presented(state)
-        return [{"name": name, "size": image.get("size"),
-                 "partial": not image.get("complete", True), "inserted": name == presented}
-                for name, image in _stored(state).items()]
+        return _listed(self._msd())
 
     def storage_delete(self, image: DiskImage) -> dict:
         # kvmd lists a partial upload under the image's own name.
@@ -628,6 +636,21 @@ def _presented(state: dict) -> str | None:
     if not drive.get("connected"):
         return None
     return (drive.get("image") or {}).get("name")
+
+
+def _listed(state: dict) -> list[dict]:
+    """The images in kvmd's storage, as storage_list gives them."""
+    presented = _presented(state)
+    return [{"name": name, "size": image.get("size"),
+             "partial": not image.get("complete", True), "inserted": name == presented}
+            for name, image in _stored(state).items()]
+
+
+def _check_cd_size(name: str, size: int, mode: str) -> None:
+    # kvmd would fail with a bare HTTP 500.
+    if mode == "cdrom" and size < MIN_CD_SIZE:
+        raise InvalidRequest("%s is too small to be a CD: the PiKVM needs at least %d KiB"
+                             % (name, MIN_CD_SIZE // 1024))
 
 
 def _has_signal(source: dict | None) -> bool:

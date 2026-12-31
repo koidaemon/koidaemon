@@ -141,6 +141,10 @@ it:
 3. sets it as a stick or CD, read-only or writable;
 4. connects the drive, and checks that kvmd did what was asked.
 
+With `stored`, the image is one the PiKVM has, so koid skips step 2, and
+checks that the image is there and complete before it disconnects
+anything.
+
 kvmd quietly ignores settings it cannot honour, such as presenting an
 image too big for a CD as one; koid checks the result and reports a
 failure rather than presenting something else. (koid itself refuses a

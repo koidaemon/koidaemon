@@ -591,6 +591,40 @@ def test_storage_offline(kvmd, backend, image):
     assert kvmd.calls("msd/set_connected") == []
 
 
+def test_insert_by_stored_name(kvmd, backend, image):
+    kvmd.images["mine.iso"] = {"size": MIN_CD_SIZE, "complete": True}
+    insert(backend, image, "stick", False)
+    status = backend.storage_insert_stored("mine.iso", "cdrom", False)
+    assert status == {"inserted": True, "image": "mine.iso", "mode": "cdrom", "writable": False}
+    backend.storage_eject()
+    status = backend.storage_insert_stored(stored_name(image), "stick", False)
+    assert status["image"] == stored_name(image)
+    assert backend.holding
+    assert len(kvmd.calls("msd/write")) == 1
+
+
+@pytest.mark.parametrize("name, mode, message", [
+    ("missing.iso", "cdrom", "no image called missing.iso"),
+    ("cut short.iso", "cdrom", "only partly uploaded"),
+    ("tiny.iso", "cdrom", "tiny.iso is too small to be a CD"),
+])
+def test_insert_a_stored_image_that_cannot_be(kvmd, backend, image, name, mode, message):
+    kvmd.images["cut short.iso"] = {"size": MIN_CD_SIZE, "complete": False}
+    kvmd.images["tiny.iso"] = {"size": MIN_CD_SIZE - 1, "complete": True}
+    status = insert(backend, image, "stick", False)
+    with pytest.raises(InvalidRequest, match=message):
+        backend.storage_insert_stored(name, mode, False)
+    # The target keeps what it has.
+    assert backend.storage_status() == status
+
+
+def test_insert_a_stored_image_while_storage_is_offline(kvmd, backend):
+    kvmd.images["mine.iso"] = {"size": MIN_CD_SIZE, "complete": True}
+    kvmd.msd_online = False
+    with pytest.raises(BackendError, match="no mass storage drive on its USB gadget"):
+        backend.storage_insert_stored("mine.iso", "cdrom", False)
+
+
 def test_eject(kvmd, backend, image):
     insert(backend, image, "stick", False)
     backend.storage_eject()
