@@ -171,6 +171,7 @@ network share, has the directory in its name.
 
 Uploaded images stay on the PiKVM, so inserting the same image again is
 quick. koid does not delete old ones by itself; remove them with `koictl
-storage delete IMAGE` or in the PiKVM's web interface when its storage
-fills up. Deleting one waits for kvmd to stop listing it, as until then
+storage delete`, which takes the image's file or, with `--stored`, its
+name in the list, or in the PiKVM's web interface when its storage fills
+up. Deleting one waits for kvmd to stop listing it, as until then
 kvmd refuses to upload another under its name.

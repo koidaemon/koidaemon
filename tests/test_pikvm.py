@@ -665,6 +665,21 @@ def test_delete_an_image_that_is_not_there(kvmd, backend, image):
     assert kvmd.calls("msd/remove") == []
 
 
+def test_delete_by_stored_name(kvmd, backend, image):
+    kvmd.images["mine.iso"] = {"size": 5, "complete": True}
+    kvmd.images["cut short.img"] = {"size": 3, "complete": False}
+    insert(backend, image, "stick", False)
+    with pytest.raises(BackendError, match="eject that first"):
+        backend.storage_delete_stored("mine.iso")
+    assert backend.storage_delete_stored(stored_name(image)) == {"deleted": True}
+    assert not backend.holding
+    assert backend.storage_delete_stored("cut short.img") == {"deleted": True}
+    assert backend.storage_delete_stored("missing.img") == {"deleted": False}
+    assert list(kvmd.images) == ["mine.iso"]
+    assert backend.storage_delete_stored("mine.iso") == {"deleted": True}
+    assert kvmd.images == {}
+
+
 def test_status_with_nothing_inserted(backend):
     assert backend.storage_status() == {"inserted": False, "image": None, "mode": "stick",
                                         "writable": False}

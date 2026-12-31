@@ -587,7 +587,10 @@ class PiKVMBackend(Backend):
                 for name, image in _stored(state).items()]
 
     def storage_delete(self, image: DiskImage) -> dict:
-        name = image_name(image.name, image.digest())
+        # kvmd lists a partial upload under the image's own name.
+        return self.storage_delete_stored(image_name(image.name, image.digest()))
+
+    def storage_delete_stored(self, name: str) -> dict:
         state = self._msd()
         if name not in _stored(state):
             return {"deleted": False}
