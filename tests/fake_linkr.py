@@ -31,6 +31,11 @@ class FakeLinkr:
         # Set to close each connection after one request without saying
         # so, as a Linkr may close one left idle.
         self.close_quietly = False
+        # Do not answer requests for this path until let_go is set; held
+        # is set once one has come.
+        self.hold_path: str | None = None
+        self.held = threading.Event()
+        self.let_go = threading.Event()
         # How many control requests to refuse for coming too fast, as a
         # real Linkr does past five a second.
         self.too_many = 0
@@ -140,10 +145,16 @@ class FakeLinkr:
                 pass
 
             def do_GET(self) -> None:
+                if self.path == fake.hold_path:
+                    fake.held.set()
+                    fake.let_go.wait(10)
                 fake._handle(self, "GET")
                 self.close_connection = self.close_connection or fake.close_quietly
 
             def do_POST(self) -> None:
+                if self.path == fake.hold_path:
+                    fake.held.set()
+                    fake.let_go.wait(10)
                 fake._handle(self, "POST")
                 self.close_connection = self.close_connection or fake.close_quietly
 
@@ -269,7 +280,8 @@ class FakeLinkr:
             return
         self.logins += 1
         jwt = "jwt-%d" % self.logins
-        self.jwts.add(jwt)
+        # A user's last token stops working when the user logs in again.
+        self.jwts = {jwt}
         self._ok(handler, {"token": jwt})
 
     def _storage(self, handler, method: str, path: str, body) -> None:

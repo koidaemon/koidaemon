@@ -1217,6 +1217,34 @@ def test_login_again_when_the_token_expires(device, storage_backend):
     assert device.logins == 2
 
 
+def test_threads_logging_in_at_once_share_one_login(device, storage_backend):
+    # Each login ends the last one's token, so a viewer and a command that
+    # both logged in could keep getting each other refused.
+    storage = storage_backend.storage
+    device.hold_path = "/api/account/login"
+    answers = []
+    threads = [threading.Thread(target=lambda: answers.append(storage.images()))
+               for _ in range(3)]
+    for thread in threads:
+        thread.start()
+    assert device.held.wait(5)
+    device.let_go.set()
+    for thread in threads:
+        thread.join(5)
+    assert answers == [([], "")] * 3
+    assert device.logins == 1
+
+
+def test_a_token_refused_late_is_not_replaced_twice(device, storage_backend):
+    storage = storage_backend.storage
+    old = storage._jwt_or_login()
+    device.expire_tokens()
+    new = storage._jwt_or_login(refused=old)
+    # Another thread, refused with the old token, uses the new one.
+    assert storage._jwt_or_login(refused=old) == new
+    assert device.logins == 2
+
+
 def test_eject(tmp_path, device, storage_backend):
     storage_backend.storage_insert(local_image(tmp_path, 100), "stick", True)
     storage_backend.storage_eject()

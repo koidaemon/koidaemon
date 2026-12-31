@@ -421,6 +421,9 @@ client also does:
   followed by the password;
 - the answer's `data.token` is a JWT, sent as `Authorization: Bearer
   JWT` on later requests (`/api/account/refresh` renews it);
+- a login ends the token from the same user's last one (seen on 1.8.0),
+  so koid's threads share a login, and koid logs in again if someone
+  else has;
 - answers are `{"code": 0, "message": ..., "data": ...}`, and HTTP 403
   means the token was refused.
 

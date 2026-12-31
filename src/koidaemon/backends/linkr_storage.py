@@ -22,6 +22,7 @@ import hashlib
 import json
 import logging
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -190,6 +191,10 @@ class LinkrStorage:
         self._tls = tls
         self.timeout = timeout
         self._jwt: str | None = None
+        # Held to log in: a Linkr forgets a user's last token when the user
+        # logs in again, so two threads doing so at once would undo each
+        # other's.
+        self._login_lock = threading.Lock()
 
     # -- HTTP ------------------------------------------------------------
 
@@ -255,18 +260,25 @@ class LinkrStorage:
         self._jwt = token
         return token
 
-    def _jwt_or_login(self) -> str:
-        return self._jwt or self.login()
+    def _jwt_or_login(self, refused: str | None = None) -> str:
+        """The login token, from a new login if there is none, or if the
+        Linkr refused this one and no other thread has logged in since."""
+        with self._login_lock:
+            if self._jwt is None or self._jwt == refused:
+                self._jwt = None
+                self.login()
+            return self._jwt
 
     def _call(self, method: str, path: str, body: dict | None = None) -> dict:
         """A request with the login token, logging in again once if the
         Linkr has forgotten it."""
+        jwt = self._jwt_or_login()
         try:
-            return self._request(method, path, body, self._jwt_or_login())
+            return self._request(method, path, body, jwt)
         except _Refused:
-            self._jwt = None
+            jwt = self._jwt_or_login(refused=jwt)
         try:
-            return self._request(method, path, body, self.login())
+            return self._request(method, path, body, jwt)
         except _Refused as error:
             raise BackendError("%s refused the login for %s" % (self.url, self.user)) from error
 
@@ -406,8 +418,9 @@ class LinkrStorage:
         refused = False
         while True:
             furthest = progress.furthest
+            jwt = self._jwt_or_login()
             try:
-                self._send(contents, name, md5, progress, report)
+                self._send(contents, name, md5, progress, report, jwt)
                 return
             except _Expired as error:
                 if progress.furthest > furthest:
@@ -416,8 +429,7 @@ class LinkrStorage:
                     raise BackendError("%s keeps refusing the login token during the upload"
                                        % self.url) from error
                 refused = True
-                self._jwt = None
-                self.login()
+                self._jwt_or_login(refused=jwt)
             except WebSocketError as error:
                 if progress.furthest > furthest:
                     drops = 0
@@ -446,10 +458,10 @@ class LinkrStorage:
                    for entry in stored)
 
     def _send(self, contents: BinaryIO, name: str, md5: str, progress: _Progress,
-              report: Callable[[int], None]) -> None:
+              report: Callable[[int], None], jwt: str) -> None:
         """Send as much of an image as one connection takes."""
         chunks = progress.chunks
-        with _Upload(self.url, self._jwt_or_login(), self._tls, self.timeout) as upload:
+        with _Upload(self.url, jwt, self._tls, self.timeout) as upload:
             start = upload.ask(UPLOAD_START, [(1, VIRTUAL_DISK), (2, name), (3, md5),
                                               (4, progress.size), (5, chunks)])
             index = int(start.get(3, 0))
