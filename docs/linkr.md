@@ -31,7 +31,7 @@ url = "https://192.0.2.50"
 token_file = "/run/secrets/linkr"    # an access token
 user = "admin"                       # optional; for USB storage
 password_file = "/run/secrets/linkr-password"   # optional; ditto
-keep_images = false                  # optional; see USB storage
+keep_images = false                  # optional; keep sticks too, see USB storage
 ca_file = "linkr.pem"                # optional; trust this certificate
 verify_tls = true                    # optional; default true
 timeout = 30                         # optional; seconds per request
@@ -212,20 +212,31 @@ as a USB stick has no such lock, unless the target has it mounted.
 The target can always write to a USB stick the Linkr presents, so an
 image inserted without `--writable` is writable all the same, as
 `storage.status` says. Writes reach the image stored on the Linkr and stay
-there, so a stored image is not what its name says once a target has
-had it. So that every insert starts from a clean copy, koid deletes its
-image when it is ejected, by `storage.eject` or `release`, and an insert
-that finds a whole copy left from before, such as by a koid that stopped
-before it could eject, deletes it and uploads the image again. Inserting
-the image koid presents already leaves it alone. Images koid did not
-upload, without the `koid-` prefix, are never deleted.
+there, so a stored image is not what its name says once a target has had
+it as a stick. A CD is read-only, and stays as it was uploaded.
 
-`keep_images = true` keeps images on the Linkr after an eject, and
-inserting the same image again mounts the stored copy without uploading
-it, which saves the upload but gives the target whatever was written to
-it last time. Use it only for images nothing writes to, or where that
-does not matter; to start afresh, delete the image in the Linkr's web
-interface.
+So what koid does with its image once `storage.eject`, `release` or an
+insert of another image takes it out goes by how the Linkr presented it,
+whatever `--writable` said:
+
+- **A CD is kept**, and inserting it as a CD again needs no upload. Kept
+  images take up space on the Linkr until they are deleted in its web
+  interface.
+- **A stick is deleted**, and uploaded again the next time, so that every
+  insert starts from a clean copy. An insert that finds a whole copy of a
+  stick left from before, such as by a koid that stopped before it could
+  eject, uploads it again too. Inserting the image koid presents already
+  leaves it alone.
+
+An image inserted both ways is stored twice, under the two names above,
+so what a target writes to the stick never reaches the CD. Images koid
+did not upload, without the `koid-` prefix, are never deleted.
+
+`keep_images = true` keeps sticks as well, and inserting one again mounts
+the stored copy without uploading it, which saves the upload but gives
+the target whatever was written to it last time. Use it only for images
+nothing writes to, or where that does not matter; to start afresh, delete
+the image in the Linkr's web interface.
 
 The Linkr wants an image's MD5 before any of it is sent, so koid reads a
 file twice, once for the MD5 and once to send it. An image a client
@@ -459,6 +470,16 @@ and as a USB stick, as asked, and what it wrote to the disk image was
 there when it mounted it again. With the CD drive locked, `storage.eject`
 and an insert were refused, and worked once it was unlocked.
 
+What koid keeps was tried on 1.8.0 as well, with images of a few
+megabytes. A CD stayed on the Linkr after `storage.eject`, `release` and
+an insert of another image; inserting it again uploaded nothing, also
+with `--push-file` and after koid restarted, and the target read it back
+intact. A stick was gone after each of the three. One the target had
+written to, still mounted when koid was killed, was uploaded afresh by
+the next koid and read back clean. With `keep_images = true` a stick
+stayed, with what the target had written to it. A key held down across an
+insert and an eject stayed down on the target until `release`.
+
 Not yet tried:
 
 - Whether `mouse.move` and clicks land where they should with the
@@ -467,7 +488,6 @@ Not yet tried:
   mouse, and in GNOME with the laptop's panel and HDMI both on, the
   absolute mouse spans the whole desktop: asked for the middle of HDMI,
   the pointer landed 190 pixels from its left edge.
-- `keep_images` on a real Linkr.
 - Why one mount sent straight after an unmount took about 90 seconds to
   reach the target (not seen through koid).
 - Why Debian's testing arm64 live GNOME ISO (a hybrid ISO, 3.6 GB),

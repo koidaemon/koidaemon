@@ -601,6 +601,92 @@ def test_eject_deletes_the_image(tmp_path, device, storage_backend):
     assert stored_name(image) not in device.images
 
 
+def test_a_stick_is_deleted_whether_or_not_writable_was_asked(tmp_path, device,
+                                                              storage_backend):
+    device.mass_storage = True
+    for take_out in (storage_backend.storage_eject, storage_backend.release):
+        storage_backend.storage_insert(local_image(tmp_path, 100), "stick", False)
+        take_out()
+        assert device.mounted == "" and device.images == {}
+
+
+def test_a_cd_is_kept_and_used_again(tmp_path, device, storage_backend):
+    device.mass_storage = True
+    image = local_image(tmp_path, 100, "disk.iso")
+    storage_backend.storage_insert(image, "cdrom", False)
+    device.ws_messages.clear()
+    for take_out in (storage_backend.storage_eject, storage_backend.release):
+        take_out()
+        assert device.mounted == "" and list(device.images) == [stored_name(image)]
+        assert not storage_backend.holding
+        # The target could not write to it, so it needs no upload.
+        status = storage_backend.storage_insert(image, "cdrom", False)
+        assert status == {"inserted": True, "image": stored_name(image), "mode": "cdrom",
+                          "writable": False}
+    assert device.ws_messages == []
+
+
+def test_a_cd_and_a_stick_of_an_image_are_kept_apart(tmp_path, device, storage_backend):
+    device.mass_storage = True
+    image = local_image(tmp_path, 100, "disk.iso")
+    as_cd, as_stick = stored_name(image), stored_name(image) + ".img"
+    storage_backend.storage_insert(image, "cdrom", False)
+    storage_backend.storage_insert(image, "stick", True)
+    assert device.mounted == as_stick and set(device.images) == {as_cd, as_stick}
+    # What the target writes to the stick goes with it.
+    device.images[as_stick] = b"w" * 100
+    storage_backend.storage_insert(image, "cdrom", False)
+    assert device.mounted == as_cd
+    assert device.images == {as_cd: image.path.read_bytes()}
+
+
+@pytest.mark.parametrize("mass_storage", [None, True])
+def test_replacing_a_stick_deletes_it(tmp_path, device, storage_backend, mass_storage):
+    device.mass_storage = mass_storage
+    storage_backend.storage_insert(local_image(tmp_path, 100, "first.img"), "stick", True)
+    second = local_image(tmp_path, 200, "second.img")
+    storage_backend.storage_insert(second, "stick", True)
+    assert device.mounted == stored_name(second)
+    assert list(device.images) == [stored_name(second)]
+
+
+def test_replacing_a_stick_with_an_image_already_there_deletes_it(tmp_path, device,
+                                                                  storage_backend):
+    device.mass_storage = True
+    disc = local_image(tmp_path, 100, "disk.iso")
+    device.images[stored_name(disc)] = disc.path.read_bytes()
+    storage_backend.storage_insert(local_image(tmp_path, 200), "stick", True)
+    storage_backend.storage_insert(disc, "cdrom", False)
+    assert device.mounted == stored_name(disc)
+    assert list(device.images) == [stored_name(disc)]
+
+
+def test_replacing_a_cd_keeps_it(tmp_path, device, storage_backend):
+    device.mass_storage = True
+    disc = local_image(tmp_path, 100, "disk.iso")
+    storage_backend.storage_insert(disc, "cdrom", False)
+    disk = local_image(tmp_path, 200)
+    storage_backend.storage_insert(disk, "stick", True)
+    assert set(device.images) == {stored_name(disc), stored_name(disk)}
+
+
+def test_a_stick_about_to_be_replaced_counts_as_free_space(tmp_path, device,
+                                                           storage_backend):
+    device.mass_storage = True
+    device.space = 1000
+    storage_backend.storage_insert(local_image(tmp_path, 800, "first.img"), "stick", True)
+    second = local_image(tmp_path, 900, "second.img")
+    storage_backend.storage_insert(second, "stick", True)
+    assert list(device.images) == [stored_name(second)]
+    # A CD is kept, so it does not.
+    storage_backend.storage_eject()
+    disc = local_image(tmp_path, 800, "disk.iso")
+    storage_backend.storage_insert(disc, "cdrom", False)
+    with pytest.raises(BackendError, match="200 bytes free"):
+        storage_backend.storage_insert(second, "stick", True)
+    assert device.mounted == stored_name(disc)
+
+
 def test_eject_leaves_images_koid_did_not_upload(device, storage_backend):
     device.images["other.iso"] = b"x"
     device.mounted = "other.iso"
@@ -615,6 +701,25 @@ def test_insert_uploads_a_copy_left_from_before_afresh(tmp_path, device, storage
     storage_backend.storage_insert(image, "stick", True)
     assert device.images[stored_name(image)] == image.path.read_bytes()
     assert any(m["type"] == linkr_storage.UPLOAD_START for m in device.ws_messages)
+
+
+def test_a_stick_left_presented_from_before_is_uploaded_afresh(tmp_path, device,
+                                                               storage_backend):
+    device.mass_storage = True
+    image = local_image(tmp_path, 100)
+    device.images[stored_name(image)] = b"w" * 100
+    device.mounted = stored_name(image)
+    storage_backend.storage_insert(image, "stick", False)
+    assert device.images == {stored_name(image): image.path.read_bytes()}
+    assert device.mounted == stored_name(image)
+
+
+def test_replacing_leaves_images_koid_did_not_upload(tmp_path, device, storage_backend):
+    device.mass_storage = True
+    device.images["other.img"] = b"x"
+    device.mounted = "other.img"
+    storage_backend.storage_insert(local_image(tmp_path, 100), "stick", True)
+    assert device.images["other.img"] == b"x"
 
 
 def test_release_ejects_and_deletes_the_image(tmp_path, device, storage_backend):
@@ -637,6 +742,10 @@ def test_keep_images(tmp_path, device):
     backend.storage_insert(image, "stick", True)
     assert device.ws_messages == []
     assert device.mounted == stored_name(image)
+    # Nor does replacing it delete it.
+    other = local_image(tmp_path, 200, "other.img")
+    backend.storage_insert(other, "stick", True)
+    assert set(device.images) == {stored_name(image), stored_name(other)}
 
 
 def test_mounting_lets_go_of_what_was_held(tmp_path, device, storage_backend):
@@ -742,7 +851,7 @@ def test_a_locked_cd_says_how_to_unlock_it(tmp_path, device, storage_backend):
     assert storage_backend.holding
     device.cd_locked = False
     storage_backend.release()
-    assert device.mounted == "" and device.images == {}
+    assert device.mounted == "" and list(device.images) == [stored_name(image)]
     assert not storage_backend.holding
 
 

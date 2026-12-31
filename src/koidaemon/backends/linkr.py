@@ -19,9 +19,11 @@ From firmware 1.8.0 a Linkr presents .iso files as a CD and .img files as
 a USB stick, so koid stores an image under a name that gives the drive
 asked for.  Earlier firmware presents everything as a stick.
 
-A target can write to any stick a Linkr presents, so by default koid
-deletes its copy of an image on eject and release, and uploads it afresh on insert;
-keep_images keeps them, at the risk of presenting what a target wrote.
+koid keeps an image on the Linkr once it is taken out, to insert it again
+without uploading it, but a target can write to any stick a Linkr
+presents, whatever was asked.  So koid deletes its copy of an image that
+was presented as a stick and uploads it afresh next time; keep_images
+keeps those too, at the risk of presenting what a target wrote.
 
 Configuration:
 
@@ -31,7 +33,7 @@ Configuration:
     token_file = "/run/secrets/linkr"   # an access token, radxa_linkr_...
     user = "admin"                      # optional; for USB storage
     password_file = "/run/secrets/linkr-password"   # optional; ditto
-    keep_images = false                 # optional; reuse uploaded images
+    keep_images = false                 # optional; reuse sticks too
     ca_file = "linkr.pem"               # optional; trust this certificate
     verify_tls = true                   # optional; false skips the check
     timeout = 30                        # optional; seconds per request
@@ -527,12 +529,36 @@ class LinkrBackend(Backend):
         self._held_keys.clear()
         self._buttons = 0
 
+    def _drive(self, mounted: str) -> dict:
+        """What the Linkr says of the drive presenting an image; nothing
+        on firmware before 1.8.0, whose one drive is a writable stick."""
+        return next((drive for drive in self._storage().drives()
+                     if drive.get("file") == mounted), {})
+
+    def _is_spent(self, mounted: str) -> bool:
+        """Whether to delete the image presented once it is taken out: one
+        of koid's own that the target could write to, so that it may not
+        be what its name says any more."""
+        return (mounted.startswith(IMAGE_PREFIX) and not self.keep_images
+                and not self._drive(mounted).get("read_only"))
+
+    def _take_out(self, mounted: str) -> None:
+        """Unmount the image presented, and delete it if it is spent."""
+        storage = self._storage()
+        # Once it is unmounted the Linkr no longer says.
+        spent = self._is_spent(mounted)
+        storage.unmount()
+        self._replugged()
+        self._inserted = None
+        if spent:
+            storage.delete(mounted)
+
     def storage_insert(self, image: DiskImage, mode: str, writable: bool) -> dict:
         storage = self._storage()
         # The target can always write to a stick a Linkr presents, whatever
         # writable asks.  That does no harm to an insert that did not ask
-        # for it, as each starts from a fresh copy, and storage_status()
-        # says it is writable.
+        # for it, as each stick starts from a fresh copy, and
+        # storage_status() says it is writable.
         if storage.mass_storage() is False:
             # The Linkr would only refuse to mount it once it is uploaded.
             raise BackendError("%s has mass storage turned off: turn on \"Virtual CD-ROM "
@@ -548,12 +574,14 @@ class LinkrBackend(Backend):
         stored, mounted = storage.images()
         sizes = {entry.get("name"): entry.get("size") for entry in stored}
         presented = mounted == name and self._inserted == name
-        if sizes.get(name) == image.size and not self.keep_images and not presented:
-            # Any stick is writable, so a whole copy left from before may
-            # hold what a target wrote to it: start clean.  An
-            # upload that stopped part way was never presented, so it is
-            # carried on from, and one koid presents now is left alone,
-            # as the target holding it is the one that wrote to it.
+        if (mode == "stick" and sizes.get(name) == image.size and not self.keep_images
+                and not presented):
+            # Any stick is writable, so a whole copy left from before, by a
+            # koid that stopped before it took it out, may hold what a
+            # target wrote to it: start clean.  An upload that stopped
+            # part way was never presented, so it is carried on from, and
+            # one koid presents now is left alone, as the target holding
+            # it is the one that wrote to it.
             LOG.info("%s: deleting %s, left from before, to upload it afresh",
                      self.target, name)
             if mounted == name:
@@ -567,15 +595,17 @@ class LinkrBackend(Backend):
             # own, and the Linkr carries on from it, so what it takes up
             # counts as free.
             free = storage.free_space() + (sizes.get(name + INCOMPLETE) or 0)
+            replaced = mounted if mounted != name else ""
+            if replaced and self._is_spent(replaced):
+                # Deleted before the upload, below.
+                free += sizes.get(replaced) or 0
             if image.size > free:
                 raise BackendError("the Linkr has %d bytes free, not enough for %s (%d bytes)"
                                    % (free, image.name, image.size))
-            if mounted and mounted != name:
+            if replaced:
                 # Before the upload, which can take many minutes, as the
                 # target may have the drive locked.
-                storage.unmount()
-                self._replugged()
-                self._inserted = None
+                self._take_out(replaced)
             storage.upload(image, name)
             stored, mounted = storage.images()
             if not any(entry.get("name") == name and entry.get("size") == image.size
@@ -584,7 +614,7 @@ class LinkrBackend(Backend):
 
         if mounted != name:
             if mounted:
-                storage.unmount()
+                self._take_out(mounted)
             storage.mount(name)
             self._replugged()
         self._inserted = name
@@ -600,12 +630,7 @@ class LinkrBackend(Backend):
         storage = self._storage()
         _stored, mounted = storage.images()
         if mounted:
-            storage.unmount()
-            self._replugged()
-            if mounted.startswith(IMAGE_PREFIX) and not self.keep_images:
-                # The target may have written to it, so it is not what its
-                # name says any more.  Only koid's own images are deleted.
-                storage.delete(mounted)
+            self._take_out(mounted)
         self._inserted = None
 
     def storage_status(self) -> dict:
@@ -614,9 +639,7 @@ class LinkrBackend(Backend):
         if self._inserted and mounted != self._inserted:
             # Someone unmounted it, on the Linkr's own web page.
             self._inserted = None
-        drive = {}
-        if mounted:
-            drive = next((each for each in storage.drives() if each.get("file") == mounted), {})
+        drive = self._drive(mounted) if mounted else {}
         # Without a word from the Linkr, what earlier firmware always does.
         return {
             "inserted": bool(mounted),
