@@ -32,6 +32,8 @@ class FakeLinkr:
         # How many control requests to refuse for coming too fast, as a
         # real Linkr does past five a second.
         self.too_many = 0
+        # And how many private requests about images, likewise.
+        self.storage_too_many = 0
         self.user = user
         self.password = password
         self.screen = (1920, 1080)
@@ -168,6 +170,11 @@ class FakeLinkr:
         elif handler.path.startswith(("/api/storage/", "/api/usb/")):
             if handler.headers.get("Authorization", "")[7:] not in self.jwts:
                 self._json(handler, 403, {"code": 403, "message": "No Permisson"})
+                return
+            if self.storage_too_many:
+                self.storage_too_many -= 1
+                self._json(handler, 429, {"code": 429, "message":
+                                          "Too many requests. Try again in 999.9ms"})
                 return
             self._storage(handler, method, handler.path, json.loads(body) if body else None)
         elif method == "GET" and handler.path in ("/api/device/info", "/api/device/version"):

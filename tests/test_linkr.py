@@ -885,6 +885,22 @@ def test_a_linkr_that_stays_busy_is_given_up_on(tmp_path, device, storage_backen
         storage_backend.storage_insert(local_image(tmp_path, 100), "stick", True)
 
 
+def test_a_private_request_refused_for_coming_too_fast_is_sent_again(device, storage_backend,
+                                                                     slept):
+    device.mass_storage = True
+    device.storage_too_many = linkr_storage.RATE_RETRIES
+    # Without an answer koid would take a CD for a stick, and delete it.
+    assert storage_backend.storage.drives() != []
+    assert slept == [linkr_storage.RATE_WAIT] * linkr_storage.RATE_RETRIES
+
+
+def test_a_linkr_that_keeps_refusing_private_requests_fails_the_command(device,
+                                                                       storage_backend):
+    device.storage_too_many = linkr_storage.RATE_RETRIES + 1
+    with pytest.raises(BackendError, match="429"):
+        storage_backend.storage_status()
+
+
 def test_insert_a_pushed_image(tmp_path, device, storage_backend, small_chunks):
     data = bytes(range(256)) * 9
     digest = hashlib.sha256(data).hexdigest()

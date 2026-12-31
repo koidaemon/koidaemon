@@ -152,7 +152,9 @@ it is idle, koid sends the request again on a new one.
 request to its public API within a second with HTTP 429, "Too many
 requests", and does nothing. koid waits before a request that would be
 the sixth, and sends a refused one again after a second, up to three
-times.
+times. A 1.8.0 Linkr limits its private API in the same way, over all its
+requests together; koid only sends a refused one again, as it seldom
+makes that many.
 
 **At most 128 events a request.** A 1.6.0 Linkr answers a control
 request of more than 128 events, delays included, with "control failed".

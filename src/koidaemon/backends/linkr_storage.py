@@ -66,6 +66,11 @@ END_INTERVAL = 2.0
 BUSY = "another USB operation is in progress"
 BUSY_WAIT = 30.0
 BUSY_INTERVAL = 2.0
+# A 1.8.0 Linkr takes at most five requests a second to its private API,
+# and refuses more with HTTP 429, saying to try again in a second.  How
+# many times to send a refused one again, and how long to wait first.
+RATE_RETRIES = 3
+RATE_WAIT = 1.0
 # What it says when the target has locked the drive, as Linux does with
 # any CD drive.  The Linkr has no way to force it.
 LOCKED = "prevents medium removal"
@@ -185,25 +190,41 @@ class LinkrStorage:
 
     # -- HTTP ------------------------------------------------------------
 
-    def _request(self, method: str, path: str, body: dict | None = None,
-                 jwt: str | None = None) -> dict:
-        data = json.dumps(body).encode("utf-8") if body is not None else None
-        request = urllib.request.Request(self.url + path, data=data, method=method)
-        if data is not None:
-            request.add_header("Content-Type", "application/json")
-        if jwt:
-            request.add_header("Authorization", "Bearer %s" % jwt)
+    def _send_request(self, method: str, path: str, data: bytes | None,
+                      headers: dict) -> tuple[int, bytes]:
+        """Send one request; its status and body."""
+        request = urllib.request.Request(self.url + path, data, headers, method=method)
         try:
             with urllib.request.urlopen(request, timeout=self.timeout,
                                         context=self._tls) as response:
-                raw = response.read()
+                return response.status, response.read()
         except urllib.error.HTTPError as error:
-            if error.code in (401, 403):
-                raise _Refused() from error
-            raise BackendError("%s: HTTP %d for %s" % (self.url, error.code, path)) from error
+            with error:
+                return error.code, b""
         except (urllib.error.URLError, OSError) as error:
             reason = getattr(error, "reason", error)
             raise BackendError("cannot reach %s: %s" % (self.url, reason)) from error
+
+    def _request(self, method: str, path: str, body: dict | None = None,
+                 jwt: str | None = None) -> dict:
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        headers = {}
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        if jwt:
+            headers["Authorization"] = "Bearer %s" % jwt
+        for retry in range(RATE_RETRIES + 1):
+            if retry:
+                # Refused, so not done.
+                LOG.debug("%s: too many requests; trying again", self.url)
+                time.sleep(RATE_WAIT)
+            status, raw = self._send_request(method, path, data, headers)
+            if status != 429:
+                break
+        if status in (401, 403):
+            raise _Refused()
+        if status >= 400:
+            raise BackendError("%s: HTTP %d for %s" % (self.url, status, path))
         try:
             answer = json.loads(raw)
         except ValueError as error:
