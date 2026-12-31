@@ -35,6 +35,7 @@ class MinimalBackend(Backend):
     ("mouse_scroll", (1,)),
     ("kvm_reset", ()),
     ("storage_insert", (pathlib.Path("/a.img"), "stick", False)),
+    ("storage_insert_stored", ("a.img", "stick", False)),
     ("storage_eject", ()),
     ("storage_status", ()),
     ("storage_list", ()),
@@ -53,6 +54,8 @@ def test_a_backend_with_storage_may_not_manage_images():
         MinimalBackend("board", None).storage_delete(pathlib.Path("/a.img"))
     with pytest.raises(Unsupported, match="^minimal cannot delete images by their stored name$"):
         MinimalBackend("board", None).storage_delete_stored("a.img")
+    with pytest.raises(Unsupported, match="^minimal cannot insert images by their stored name$"):
+        MinimalBackend("board", None).storage_insert_stored("a.img", "stick", False)
     with pytest.raises(Unsupported, match="^minimal cannot list stored images$"):
         MinimalBackend("board", None).storage_list()
 

@@ -201,6 +201,12 @@ class Backend:
         are only to be read (with open()) if the KVM does not have it."""
         raise Unsupported("%s cannot emulate USB storage" % self.name)
 
+    def storage_insert_stored(self, name: str, mode: str, writable: bool) -> dict:
+        """Present the image storage_list gives this name, whoever put it
+        there.  koidaemon.uploads.stored_image() refuses one that is not
+        there or is partial.  Returns the same as storage_insert."""
+        raise Unsupported("%s cannot insert images by their stored name" % self.name)
+
     def storage_eject(self) -> None:
         raise Unsupported("%s cannot emulate USB storage" % self.name)
 

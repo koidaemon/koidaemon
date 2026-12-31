@@ -259,11 +259,17 @@ Needs `storage.stick`, or `storage.cdrom` for a CD.
 |---|---|---|
 | `image` | string | absolute path of the image on the machine running koid |
 | `upload` | object | instead of `image`: the image the client will send, as `{"name": "disk.img", "size": 1048576, "sha256": "<64 hex digits>"}` |
+| `stored` | string | instead of `image`: the `name` in `storage.list` of an image the KVM has stored |
 | `mode` | `stick` or `cdrom` | optional; default `stick` |
 | `writable` | true or false | optional; default false; sticks only |
 
-Give either `image` or `upload`. With `upload`, the `name` is a file name
-only, with no directory; see "Pushing a storage image" above.
+Give one of `image`, `upload` and `stored`. With `upload`, the `name` is a
+file name only, with no directory; see "Pushing a storage image" above.
+With `stored`, koid needs no file and sends nothing to the KVM. It can be
+any image in the list, including one koid did not upload, but not a
+partial one: that, or a name not in the list, is refused as `invalid`,
+and what was presented before stays. A backend that cannot do this
+refuses it as `unsupported`.
 
 Replaces whatever was presented before. Returns the same as
 `storage.status`.

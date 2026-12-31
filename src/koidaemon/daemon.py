@@ -348,6 +348,8 @@ class Daemon:
         return {}
 
     def _insert(self, backend: Backend, args: dict, receive) -> dict:
+        if args["stored"] is not None:
+            return backend.storage_insert_stored(args["stored"], args["mode"], args["writable"])
         if args["upload"] is None:
             image = LocalImage(pathlib.Path(args["image"]))
             return backend.storage_insert(image, args["mode"], args["writable"])

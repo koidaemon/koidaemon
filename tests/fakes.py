@@ -127,6 +127,10 @@ class RecordingBackend(Backend):
         self._record("storage_insert", seen, mode, writable)
         return {"inserted": True, "image": image.name, "mode": mode, "writable": writable}
 
+    def storage_insert_stored(self, name, mode, writable):
+        self._record("storage_insert_stored", name, mode, writable)
+        return {"inserted": True, "image": name, "mode": mode, "writable": writable}
+
     def storage_eject(self):
         self._record("storage_eject")
 

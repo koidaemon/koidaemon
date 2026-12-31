@@ -145,6 +145,7 @@ def _koictl_parser() -> argparse.ArgumentParser:
                "  koictl -t board-a storage insert --cdrom installer.iso\n"
                "  koictl -t board-a storage insert --push-file disk.img\n"
                "  koictl -t board-a storage list\n"
+               "  koictl -t board-a storage insert --stored koid-0123456789ab-disk.img\n"
                "  koictl -t board-a storage delete disk.img\n"
                "  koictl -t board-a storage delete --stored koid-0123456789ab-disk.img",
         formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -206,7 +207,7 @@ def _koictl_parser() -> argparse.ArgumentParser:
     storage = commands.add_parser("storage", help="emulate a USB stick or CD drive")
     storage_actions = storage.add_subparsers(dest="action", required=True)
     insert = storage_actions.add_parser("insert", help="present a disk image")
-    insert.add_argument("image", type=pathlib.Path)
+    _add_image_arguments(insert)
     insert.add_argument("--cdrom", action="store_true", help="as a CD drive, not a USB stick")
     insert.add_argument("--writable", action="store_true", help="let the target write to it")
     insert.add_argument("--push-file", action="store_true",
@@ -271,6 +272,7 @@ def _request(args: argparse.Namespace) -> tuple[str, dict]:
             "mode": "cdrom" if args.cdrom else "stick",
             "writable": args.writable,
             "push": args.push_file,
+            "stored": args.stored,
         }
     if name == "storage.delete":
         return name, {"image": args.image, "push": args.push_file, "stored": args.stored}

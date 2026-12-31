@@ -79,16 +79,23 @@ class Client:
         error_class = ERRORS_BY_CODE.get(error.get("code"), KoiError)
         raise error_class(error.get("message", "unknown error"))
 
-    def storage_insert(self, target: str, image: str | os.PathLike, mode: str = "stick",
-                       writable: bool = False, push: bool = False) -> dict:
+    def storage_insert(self, target: str, image: str | os.PathLike | None = None,
+                       mode: str = "stick", writable: bool = False, push: bool = False,
+                       stored: str | None = None) -> dict:
         """Present a disk image to the target as a USB stick or CD.
 
         Without push, koid opens the file itself, so it must see it at the
         same path.  With push, the file's contents are sent to koid, and
         only if the KVM does not already have them.
+
+        With stored instead of image, presents the image storage.list gives
+        that name, which needs no file.
         """
-        path = pathlib.Path(image).resolve()
+        _check_one_given(image, stored)
         args = {"mode": mode, "writable": writable}
+        if stored is not None:
+            return self.call("storage.insert", target, stored=stored, **args)
+        path = pathlib.Path(image).resolve()
         if not push:
             args["image"] = str(path)
             return self.call("storage.insert", target, **args)

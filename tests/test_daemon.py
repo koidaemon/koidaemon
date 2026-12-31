@@ -105,6 +105,8 @@ def test_the_client_needs_one_image(served):
     for images in ({}, {"image": "/a.img", "stored": "a.img"}):
         with pytest.raises(InvalidRequest, match="either image or stored"):
             client.storage_delete("board", **images)
+        with pytest.raises(InvalidRequest, match="either image or stored"):
+            client.storage_insert("board", **images)
 
 
 def test_a_button_the_mouse_lacks_is_unsupported(daemon, backend):
@@ -158,6 +160,12 @@ def test_storage_insert_and_status(daemon, backend):
 
     status = daemon.handle(request("storage.status"))["result"]
     assert status["inserted"] is False
+
+
+def test_storage_insert_by_stored_name(daemon, backend):
+    result = daemon.handle(request("storage.insert", stored="a.img", writable=True))["result"]
+    assert result == {"inserted": True, "image": "a.img", "mode": "stick", "writable": True}
+    assert backend.calls == [("storage_insert_stored", "a.img", "stick", True)]
 
 
 def test_targets(daemon):

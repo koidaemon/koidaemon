@@ -122,6 +122,7 @@ COMMANDS = {command.name: command for command in (
         Argument("image", str, "absolute path of the image, readable by koid"),
         Argument("upload", dict, "the image's name, size and sha256, for a client that "
                                  "sends its contents instead of a path"),
+        Argument("stored", str, "the name in storage.list of an image the KVM has"),
         Argument("mode", str, "as a USB stick or a CD drive", default="stick",
                  choices=STORAGE_MODES),
         Argument("writable", bool, "let the target write to it (sticks only)", default=False),
