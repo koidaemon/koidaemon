@@ -121,6 +121,8 @@ class FakeLinkr:
         # meanwhile.
         self.asleep = False
         self.media_sockets = 0
+        # The web interface's mouse mode: 0 absolute, 1 relative.
+        self.coordinate_mode = 0
         # The input messages that came on media WebSockets.
         self.media_input: list[bytes] = []
 
@@ -198,7 +200,7 @@ class FakeLinkr:
             self._public(handler, method, body)
         elif handler.path == "/api/account/login" and method == "POST":
             self._login(handler, body)
-        elif handler.path in ("/api/video/codec", "/api/rtc/whep"):
+        elif handler.path in ("/api/video/codec", "/api/rtc/whep", "/api/mouse"):
             if handler.headers.get("Authorization", "")[7:] not in self.jwts:
                 self._json(handler, 403, {"code": 403, "message": "No Permisson"})
                 return
@@ -339,6 +341,8 @@ class FakeLinkr:
             self.codec = body["video_codec"]
             self.codec_writes.append(self.codec)
             self._ok(handler)
+        elif handler.path == "/api/mouse" and method == "GET":
+            self._ok(handler, {"enable_mouse": 1, "coordinate_mode": self.coordinate_mode})
         elif handler.path == "/api/rtc/whep" and method == "POST":
             if body.get("offer") != "ws_mjpeg" or self.codec != 1:
                 self._json(handler, 200, {"code": 1, "message": "called Whep with error"})

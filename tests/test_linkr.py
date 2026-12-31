@@ -501,6 +501,7 @@ def test_relative_click_and_scroll(device, relative):
 
 import hashlib
 import io
+import struct
 import threading
 import time
 
@@ -1505,3 +1506,56 @@ def test_keys_carry_on_through_the_public_api_when_the_video_breaks(device, stor
     storage_backend.press([keys.parse_combination("a")])
     assert device.controls == [[["keyboard", "KeyA", False]]]
     view.release()
+
+
+def mouse_input(buttons, x, y) -> bytes:
+    held = bytes((0x10, buttons)) if buttons else b""
+    return b"\x02\x08\x01" + held + b"\x19" + struct.pack("<d", x) + b"\x21" + struct.pack("<d", y)
+
+
+def test_the_mouse_goes_with_the_video_while_anyone_watches(device, storage_backend):
+    view = storage_backend.view_open()
+    storage_backend._screen = (1001, 501)
+    storage_backend.mouse_move(500, 0)
+    # No gliding: every move gets there.
+    storage_backend.mouse_move(1000, 500)
+    storage_backend.mouse_click("right", 1, None, None)
+    storage_backend.mouse_down("left")
+    storage_backend.release()
+    assert media_input(device, 6) == [
+        mouse_input(0, 0.5, 0.0), mouse_input(0, 1.0, 1.0),
+        mouse_input(2, 1.0, 1.0), mouse_input(0, 1.0, 1.0),
+        mouse_input(1, 1.0, 1.0), mouse_input(0, 1.0, 1.0),
+    ]
+    assert device.controls == []
+    # The Linkr's settings change what a wheel sent with the video does.
+    storage_backend.mouse_scroll(5)
+    assert device.controls == [[["mouse_abs", 0, 1.0, 1.0, -1, 0]]]
+    # With nobody watching, through the public API, gliding on from there.
+    view.release()
+    storage_backend.mouse_move(0, 0)
+    assert len(unpaced(device.controls[1])) == 10
+    assert len(device.media_input) == 6
+
+
+@pytest.mark.parametrize("mouse, coordinate_mode", [("absolute", 1), ("relative", 0)])
+def test_the_mouse_stays_on_the_public_api(tmp_path, device, mouse, coordinate_mode):
+    # In its relative mode the Linkr ignores positions sent with the video.
+    device.coordinate_mode = coordinate_mode
+    (tmp_path / "password").write_text(device.password + "\n")
+    backend = make_backend(tmp_path, device.url, password_file="password", mouse=mouse)
+    view = backend.view_open()
+    backend._screen = (1001, 501)
+    backend.mouse_move(500, 250)
+    backend.mouse_down("left")
+    assert len(device.controls) == 2
+    assert device.media_input == []
+    view.release()
+
+
+def test_viewing_works_without_the_mouse_mode(device, storage_backend, monkeypatch):
+    def fail():
+        raise BackendError("no such page")
+
+    monkeypatch.setattr(storage_backend.storage, "mouse_is_absolute", fail)
+    storage_backend.view_open().release()

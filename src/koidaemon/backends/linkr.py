@@ -15,8 +15,8 @@ go through the API its web interface uses (koidaemon.backends.
 linkr_storage), which needs the Linkr's own user and password.  Without
 password_file there is no USB storage.  Watching the video goes through
 that API too (koidaemon.backends.linkr_video), so it needs password_file
-as well.  While someone watches, keys go along with the video, as the
-public API takes too few requests a second to keep up with typing.
+as well.  While someone watches, keys and the absolute mouse go along with
+the video, as the public API takes too few requests a second to keep up.
 
 From firmware 1.8.0 a Linkr presents .iso files as a CD and .img files as
 a USB stick, so koid stores an image under a name that gives the drive
@@ -57,7 +57,7 @@ import urllib.parse
 from koidaemon import commands, keys, tls
 from koidaemon.backends.base import Backend, Settings, Snapshot
 from koidaemon.backends.linkr_storage import INCOMPLETE, LinkrStorage
-from koidaemon.backends.linkr_video import LinkrView, key_message
+from koidaemon.backends.linkr_video import LinkrView, key_message, mouse_message
 from koidaemon.errors import BackendError, ConfigError, InvalidRequest, Unsupported
 from koidaemon.images import jpeg_size
 from koidaemon.uploads import IMAGE_PREFIX, DiskImage, image_name
@@ -225,6 +225,8 @@ class LinkrBackend(Backend):
         self._pixels = (0, 0)
         # Keys held down with keyboard.down, as browser key codes.
         self._held_keys: list[str] = []
+        # Whether the mouse can go with the viewers' video.
+        self._view_mouse = False
         # When the next event may go to the viewers' video.
         self._next_event = 0.0
 
@@ -247,7 +249,7 @@ class LinkrBackend(Backend):
             self._held_keys.clear()
         if self._buttons:
             self._buttons = 0
-            self._paced_control([self._mouse_event()])
+            self._play([self._mouse_event()])
         if self._inserted:
             self.storage_eject()
 
@@ -380,8 +382,8 @@ class LinkrBackend(Backend):
             time.sleep(len(chunk) * EVENT_DELAY_MS / 1000)
 
     def _play(self, events: list[list]) -> None:
-        """Send key events with the viewers' video while anyone watches,
-        or else through the public API.
+        """Send key or mouse events with the viewers' video while anyone
+        watches, or else through the public API.
 
         The public API takes five requests a second.  Someone typing makes
         more, and a key's release held back for long enough has the target
@@ -399,6 +401,12 @@ class LinkrBackend(Backend):
         it has to go through the public API."""
         if event[0] == "keyboard":
             return key_message(event[1], event[2])
+        if event[0] == "mouse_abs" and self._view_mouse:
+            _kind, buttons, x, y, wheel, _wheel_h = event
+            # The Linkr's own wheel settings change what a wheel sent with
+            # the video does, but not one sent through the public API.
+            if not wheel:
+                return mouse_message(buttons, x, y)
         return None
 
     def _send_to_view(self, message: bytes) -> bool:
@@ -546,8 +554,20 @@ class LinkrBackend(Backend):
                 return self._view
             self._view = None
             view = self._start_view(asked)
+            self._view_mouse = self.mouse_mode == "absolute" and self._mouse_is_absolute()
             self._view = view
             return view
+
+    def _mouse_is_absolute(self) -> bool:
+        try:
+            absolute = self.storage.mouse_is_absolute()
+        except BackendError as error:
+            LOG.warning("%s: cannot tell the Linkr's mouse mode: %s", self.target, error)
+            return False
+        if not absolute:
+            LOG.info("%s: the mouse would follow better with the mouse mode in the Linkr's "
+                     "web interface set to absolute", self.target)
+        return absolute
 
     def _start_view(self, asked: float, limit: float | None = None) -> LinkrView:
         """The video for one viewer.  The caller holds _view_lock, asked
@@ -666,9 +686,15 @@ class LinkrBackend(Backend):
 
     def _absolute_move(self, x: float, y: float) -> None:
         from_x, from_y = self._position
+        self._position = (x, y)
+        message = self._view_message(self._mouse_event())
+        if message is not None and self._send_to_view(message):
+            # Often enough to follow the pointer as it is.
+            self._moved = time.monotonic()
+            return
         steps = 1
         if self._moved is not None and time.monotonic() - self._moved <= GLIDE_WITHIN \
-                and (x, y) != self._position:
+                and (x, y) != (from_x, from_y):
             steps = GLIDE_STEPS
         events = []
         for step in range(1, steps):
@@ -690,15 +716,15 @@ class LinkrBackend(Backend):
             self._buttons |= bit
             down = self._mouse_event()
             self._buttons &= ~bit
-            self._paced_control([down, self._mouse_event()])
+            self._play([down, self._mouse_event()])
 
     def mouse_down(self, button: str) -> None:
         self._buttons |= MOUSE_BUTTONS[button]
-        self._paced_control([self._mouse_event()])
+        self._play([self._mouse_event()])
 
     def mouse_up(self, button: str) -> None:
         self._buttons &= ~MOUSE_BUTTONS[button]
-        self._paced_control([self._mouse_event()])
+        self._play([self._mouse_event()])
 
     def mouse_scroll(self, notches: int) -> None:
         # koid's positive notches scroll up, as with a USB wheel; the

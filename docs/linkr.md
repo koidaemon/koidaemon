@@ -89,9 +89,10 @@ koid keeps both.
 
 The five requests a second the Linkr takes would make a pointer that
 follows someone's hand jump. So when an absolute move comes within half a
-second of the last one, koid sends it as ten steps in one request, which
-take a fifth of a second: the pointer glides, and arrives that much later.
-A move on its own goes straight there.
+second of the last one, and it cannot go
+[with the video](#watching-the-video), koid sends it as ten steps in one
+request, which take a fifth of a second: the pointer glides, and arrives
+that much later. A move on its own goes straight there.
 
 Keys held with `keyboard.down` and buttons held with `mouse.down` hold the
 KVM (see [protocol.md](protocol.md)), and so does an image koid has
@@ -328,8 +329,8 @@ keeps the video mode as it is and tries until the frames come again, so
 viewers of a Linkr wait 30 seconds for a frame, not 10, before they are
 told the video has stopped.
 
-**Keys go with the video.** The public API's five requests a second are
-too few for typing. At 100 words a minute on a T14s, 8 of 44 keys were
+**Keys and the mouse go with the video.** The public API's five requests a
+second are too few for typing. At 100 words a minute on a T14s, 8 of 44 keys were
 held for more than half a second, so GNOME repeated them, and the last
 arrived 6 seconds late. The Linkr's web interface sends its input on the
 media WebSocket instead, which has no such limit, so koid does too while
@@ -337,10 +338,22 @@ anyone watches: `keyboard.press`, `.down` and `.up`, and letting go on
 `release`. Each is a binary message: a byte 1, then protobuf with whether
 the key is down (field 1) and its browser key code (field 3).
 
+So do `mouse.move`, `.down`, `.up` and `.click` with `mouse = "absolute"`:
+a byte 2, then protobuf with the kind of message (field 1, 1 for a move),
+the buttons held (field 2) and the position from 0 to 1 (fields 3 and 4,
+doubles). The pointer then follows up to 50 moves a second, without
+gliding. This needs the mouse mode in the Linkr's web interface set to
+absolute (`coordinate_mode` 0 in `/api/mouse`): in its relative mode the
+Linkr ignores these positions, though not those sent through the public
+API. koid reads the mode when the first viewer comes, and does not change
+it; if it is relative, the mouse stays on the public API. Scrolling always
+does, because the Linkr's wheel settings change what a wheel sent with
+the video does.
+
 The Linkr takes these even on a WebSocket whose video has stalled. While
 koid opens another in its place, and when nobody watches, they go through
-the public API. The target sees
-one keyboard: a key held one way can be let go of the other.
+the public API. The target sees the same keyboard and mouse: a key held
+one way can be let go of the other.
 
 **koid leaves the Linkr in MJPEG.** The video mode is the Linkr's,
 shared by everyone using it, so once anyone has watched through koid,

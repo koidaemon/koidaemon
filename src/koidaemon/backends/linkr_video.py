@@ -26,13 +26,14 @@ web interface just tells the user to reload the page when this happens.
 LinkrView opens another WebSocket instead, which usually gets the frames
 going again within a few tries.
 
-The web interface also sends its keys on the media WebSocket, so LinkrView
-takes them too, with send().
+The web interface also sends its keys and mouse on the media WebSocket, so
+LinkrView takes them too, with send().
 """
 
 from __future__ import annotations
 
 import logging
+import struct
 import threading
 import time
 import urllib.parse
@@ -70,6 +71,9 @@ START = 7.0
 FRAME_TIMEOUT = 30.0
 # What an input message on the media WebSocket is, in its first byte.
 INPUT_KEY = 1
+INPUT_MOUSE = 2
+# The kind of mouse message that has the pointer's position and buttons.
+MOUSE_MOVE = 1
 
 
 def key_message(code: str, down: bool) -> bytes:
@@ -79,6 +83,13 @@ def key_message(code: str, down: bool) -> bytes:
     # The web interface sends the state even when it is 0, which encode()
     # leaves out.
     return bytes((INPUT_KEY, 1 << 3, down)) + encode([(3, code)])
+
+
+def mouse_message(buttons: int, x: float, y: float) -> bytes:
+    """The buttons held and where the pointer is, as fractions of the
+    screen: doubles in fields 3 and 4."""
+    return bytes((INPUT_MOUSE,)) + encode([(1, MOUSE_MOVE), (2, buttons)]) \
+        + struct.pack("<BdBd", 3 << 3 | 1, x, 4 << 3 | 1, y)
 
 
 class LinkrMedia:

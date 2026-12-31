@@ -359,6 +359,11 @@ class LinkrStorage:
             raise BackendError("%s did not say what video mode it is in" % self.url)
         return codec
 
+    def mouse_is_absolute(self) -> bool:
+        """Whether the web interface's mouse mode is absolute.  If not, the
+        Linkr ignores positions sent the way the web interface does."""
+        return self._call("GET", "/api/mouse").get("coordinate_mode") == 0
+
     def set_video_codec(self, codec: int) -> None:
         """Change the video mode, which is the Linkr's, not one viewer's."""
         self._call("POST", "/api/video/codec", {"video_codec": codec})
