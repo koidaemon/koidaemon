@@ -145,7 +145,8 @@ def _koictl_parser() -> argparse.ArgumentParser:
                "  koictl -t board-a storage insert --cdrom installer.iso\n"
                "  koictl -t board-a storage insert --push-file disk.img\n"
                "  koictl -t board-a storage list\n"
-               "  koictl -t board-a storage delete disk.img",
+               "  koictl -t board-a storage delete disk.img\n"
+               "  koictl -t board-a storage delete --stored koid-0123456789ab-disk.img",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-t", "--target", default=os.environ.get("KOI_TARGET"),
                         help="the target (default: $KOI_TARGET)")
@@ -216,7 +217,7 @@ def _koictl_parser() -> argparse.ArgumentParser:
     storage_actions.add_parser("list", help="the disk images the KVM has stored")
     delete = storage_actions.add_parser(
         "delete", help="delete the KVM's stored copy of a disk image")
-    delete.add_argument("image", type=pathlib.Path)
+    _add_image_arguments(delete)
     delete.add_argument("--push-file", action="store_true",
                         help="send the file's name, size and SHA-256, for when koid cannot "
                              "read this machine's files (its contents are never sent)")
@@ -225,6 +226,15 @@ def _koictl_parser() -> argparse.ArgumentParser:
     kvm_actions = kvm.add_subparsers(dest="action", required=True)
     kvm_actions.add_parser("reset", help="reset the KVM device, not the target")
     return parser
+
+
+def _add_image_arguments(parser: argparse.ArgumentParser) -> None:
+    """A file, or an image the KVM already has."""
+    image = parser.add_mutually_exclusive_group(required=True)
+    image.add_argument("image", type=pathlib.Path, nargs="?")
+    image.add_argument("--stored", metavar="NAME",
+                       help='an image the KVM has stored, by its name in "storage list", '
+                            "instead of a file")
 
 
 def _request(args: argparse.Namespace) -> tuple[str, dict]:
@@ -263,7 +273,7 @@ def _request(args: argparse.Namespace) -> tuple[str, dict]:
             "push": args.push_file,
         }
     if name == "storage.delete":
-        return name, {"image": args.image, "push": args.push_file}
+        return name, {"image": args.image, "push": args.push_file, "stored": args.stored}
     return name, {}
 
 
@@ -303,6 +313,8 @@ def koictl_main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command not in UNTARGETED and not args.target:
         parser.error("give a target with -t or $KOI_TARGET")
+    if getattr(args, "stored", None) is not None and args.push_file:
+        parser.error("--push-file needs a file, not --stored")
 
     client = _client(parser, args)
     name, request = _request(args)

@@ -115,6 +115,25 @@ def test_storage_delete_describes_a_pushed_file(socket_path, backend, monkeypatc
     assert backend.calls == [("storage_delete", ("described", "disk.img", 6000, digest))]
 
 
+def test_storage_delete_by_stored_name(socket_path, backend, capsys):
+    assert koictl(socket_path, "storage", "delete", "--stored", "koid-ab-disk.img") == 0
+    assert backend.calls == [("storage_delete_stored", "koid-ab-disk.img")]
+    assert json.loads(capsys.readouterr().out) == {"deleted": True}
+
+
+@pytest.mark.parametrize("argv, message", [
+    ([], "one of the arguments image --stored is required"),
+    (["--stored", "a.img", "a.img"], "not allowed with argument"),
+    (["--stored", "a.img", "--push-file"], "--push-file needs a file"),
+])
+def test_storage_delete_needs_one_image(socket_path, backend, capsys, argv, message):
+    with pytest.raises(SystemExit) as stopped:
+        koictl(socket_path, "storage", "delete", *argv)
+    assert stopped.value.code == 2
+    assert message in capsys.readouterr().err
+    assert backend.calls == []
+
+
 def test_storage_list(socket_path, backend, capsys):
     backend.stored = [{"name": "a.iso", "size": 600, "partial": False, "inserted": True}]
     assert koictl(socket_path, "storage", "list") == 0

@@ -337,6 +337,8 @@ class Daemon:
         elif name == "storage.list":
             return {"images": backend.storage_list()}
         elif name == "storage.delete":
+            if args["stored"] is not None:
+                return backend.storage_delete_stored(args["stored"])
             return backend.storage_delete(_described_image(args))
         elif name == "kvm.reset":
             backend.kvm_reset()

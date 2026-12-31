@@ -27,7 +27,7 @@ import urllib.request
 
 from koidaemon.backends.base import Snapshot
 from koidaemon.config import DEFAULT_SOCKET
-from koidaemon.errors import ERRORS_BY_CODE, KoiError
+from koidaemon.errors import ERRORS_BY_CODE, InvalidRequest, KoiError
 from koidaemon.uploads import READ_CHUNK, file_digest
 
 
@@ -97,14 +97,20 @@ class Client:
         request = self._request("storage.insert", target, args)
         return self._result(self._send(request, path))
 
-    def storage_delete(self, target: str, image: str | os.PathLike,
-                       push: bool = False) -> dict:
+    def storage_delete(self, target: str, image: str | os.PathLike | None = None,
+                       push: bool = False, stored: str | None = None) -> dict:
         """Delete the KVM's stored copy of a disk image.
 
         Without push, koid reads the file itself to find its stored copy,
         so it must see it at the same path.  With push, the file's name,
         size and SHA-256 are sent instead; never its contents.
+
+        With stored instead of image, deletes the image storage.list gives
+        that name, which needs no file.
         """
+        _check_one_given(image, stored)
+        if stored is not None:
+            return self.call("storage.delete", target, stored=stored)
         path = pathlib.Path(image).resolve()
         if not push:
             return self.call("storage.delete", target, image=str(path))
@@ -203,6 +209,11 @@ def _send_file(connection: socket.socket, path: pathlib.Path) -> None:
             if not chunk:
                 return
             connection.sendall(chunk)
+
+
+def _check_one_given(image: str | os.PathLike | None, stored: str | None) -> None:
+    if (image is None) == (stored is None):
+        raise InvalidRequest("give either image or stored")
 
 
 def _describe(path: pathlib.Path) -> dict:

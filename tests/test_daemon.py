@@ -19,7 +19,8 @@ from koidaemon import __version__, commands, keys
 from koidaemon.backends.base import Snapshot
 from koidaemon.client import Client
 from koidaemon.daemon import MAX_REQUEST, Daemon
-from koidaemon.errors import BackendError, Busy, KoiError, UnknownTarget, Unsupported
+from koidaemon.errors import (BackendError, Busy, InvalidRequest, KoiError, UnknownTarget,
+                              Unsupported)
 
 from fakes import FAKE_PNG, RecordingBackend, short_socket_path
 
@@ -91,6 +92,19 @@ def test_storage_delete_by_description(daemon, backend):
     reply = daemon.handle(request("storage.delete", upload=upload))
     assert reply["ok"]
     assert backend.calls == [("storage_delete", ("described", "disk.img", 600, "ab" * 32))]
+
+
+def test_storage_delete_by_stored_name(daemon, backend):
+    reply = daemon.handle(request("storage.delete", stored="disk.img"))
+    assert reply == {"ok": True, "result": {"deleted": True}}
+    assert backend.calls == [("storage_delete_stored", "disk.img")]
+
+
+def test_the_client_needs_one_image(served):
+    _daemon, client, _path = served
+    for images in ({}, {"image": "/a.img", "stored": "a.img"}):
+        with pytest.raises(InvalidRequest, match="either image or stored"):
+            client.storage_delete("board", **images)
 
 
 def test_a_button_the_mouse_lacks_is_unsupported(daemon, backend):

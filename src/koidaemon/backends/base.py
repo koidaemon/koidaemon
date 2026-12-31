@@ -220,3 +220,9 @@ class Backend:
         Only the image's name, size and digest are used, never its
         contents.  Returns {"deleted": whether there was anything}."""
         raise Unsupported("%s cannot delete stored images" % self.name)
+
+    def storage_delete_stored(self, name: str) -> dict:
+        """Delete the image storage_list gives this name, partial or not
+        and whoever put it there, ejecting it first if it is presented.
+        Returns the same as storage_delete."""
+        raise Unsupported("%s cannot delete images by their stored name" % self.name)

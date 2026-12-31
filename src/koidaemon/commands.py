@@ -45,6 +45,8 @@ STORAGE_MODES = ("stick", "cdrom")
 MAX_CLICKS = 10
 MAX_SCROLL = 100
 MAX_IMAGE_NAME = 255
+# The arguments that name an image, of which a command takes one.
+IMAGE_ARGUMENTS = ("image", "upload", "stored")
 UPLOAD_FIELDS = {"name": str, "size": int, "sha256": str}
 
 
@@ -131,6 +133,7 @@ COMMANDS = {command.name: command for command in (
         Argument("image", str, "absolute path of the image, readable by koid"),
         Argument("upload", dict, "the image's name, size and sha256, for a client that "
                                  "cannot give a path koid can read"),
+        Argument("stored", str, "the image's name in storage.list"),
     )),
 
     Command("kvm.reset", "reset the KVM device itself, not the target", KVM_RESET),
@@ -215,8 +218,9 @@ def _check_meaning(name: str, args: dict) -> None:
         raise InvalidRequest("notches must be within ±%d" % MAX_SCROLL)
 
     if name in ("storage.insert", "storage.delete"):
-        if (args["image"] is None) == (args["upload"] is None):
-            raise InvalidRequest("%s needs either image or upload" % name)
+        choices = [choice for choice in IMAGE_ARGUMENTS if choice in args]
+        if sum(args[choice] is not None for choice in choices) != 1:
+            raise InvalidRequest("%s needs one of %s" % (name, ", ".join(choices)))
         if args["image"] is not None and not os.path.isabs(args["image"]):
             raise InvalidRequest("image must be an absolute path (koid resolves it, not koictl)")
         if args["upload"] is not None:

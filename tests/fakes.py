@@ -142,6 +142,10 @@ class RecordingBackend(Backend):
         self._record("storage_delete", seen)
         return {"deleted": True}
 
+    def storage_delete_stored(self, name):
+        self._record("storage_delete_stored", name)
+        return {"deleted": True}
+
     def storage_status(self):
         self._record("storage_status")
         return {"inserted": False, "image": None, "mode": "stick", "writable": False}

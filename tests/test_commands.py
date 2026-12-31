@@ -25,9 +25,12 @@ def test_commands_without_arguments():
 
 def test_storage_delete_names_an_image_like_insert():
     assert commands.validate("storage.delete", {"image": "/a.img"}) == {
-        "image": "/a.img", "upload": None}
+        "image": "/a.img", "upload": None, "stored": None}
     assert commands.validate("storage.delete", {"upload": UPLOAD})["upload"] == UPLOAD
-    for args, message in (({}, "needs either image or upload"),
+    assert commands.validate("storage.delete", {"stored": "a.img"})["stored"] == "a.img"
+    for args, message in (({}, "needs one of image, upload, stored"),
+                          ({"image": "/a.img", "stored": "a.img"}, "needs one of"),
+                          ({"stored": 1}, "stored must be text"),
                           ({"image": "a.img"}, "absolute path"),
                           ({"upload": {**UPLOAD, "sha256": "ab"}}, "64 lowercase hex digits"),
                           ({"image": "/a.img", "mode": "cdrom"}, "does not take mode")):
@@ -168,8 +171,8 @@ def test_storage_insert_with_an_upload():
 
 
 @pytest.mark.parametrize("args, message", [
-    ({}, "needs either image or upload"),
-    ({"image": "/a", "upload": UPLOAD}, "needs either image or upload"),
+    ({}, "needs one of image, upload"),
+    ({"image": "/a", "upload": UPLOAD}, "needs one of image, upload"),
     ({"upload": "disk.img"}, "upload must be an object"),
     ({"upload": {**UPLOAD, "path": "/x"}}, "upload does not take path"),
     ({"upload": {"name": "disk.img", "size": 600}}, "upload needs sha256"),

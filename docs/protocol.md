@@ -304,13 +304,18 @@ Needs `storage.stick` or `storage.cdrom`.
 |---|---|---|
 | `image` | string | absolute path of the image on the machine running koid |
 | `upload` | object | instead of `image`: the image's `name`, `size` and `sha256`, as for `storage.insert` |
+| `stored` | string | instead of `image`: the image's `name` in `storage.list` |
 
-Give either `image` or `upload`; the image is named the same way as when
-it was inserted. Deletes the copy of it that the KVM keeps after
-`storage.insert`, and any upload of it that stopped part way, ejecting it
-first if it is being presented. With `upload`, koid never asks for the
-contents. Other images are left alone. Returns `{"deleted": true}`, or
-`false` if the KVM had no copy.
+Give one of `image`, `upload` and `stored`. With `image` or `upload`, the
+image is named the same way as when it was inserted: deletes the copy of
+it that the KVM keeps after `storage.insert`, and any upload of it that
+stopped part way. With `upload`, koid never asks for the contents.
+
+With `stored`, deletes the image of exactly that name, partial or not.
+**It can be any image in the list, including one koid did not upload.**
+
+An image being presented is ejected first. Other images are left alone.
+Returns `{"deleted": true}`, or `false` if the KVM had no such image.
 
 A KVM that cannot delete one image while it presents another, such as a
 PiKVM, fails instead: eject first. A backend that cannot delete images

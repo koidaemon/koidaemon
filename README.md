@@ -128,6 +128,7 @@ koictl storage insert --push-file disk.img
 koictl storage eject
 koictl storage list
 koictl storage delete installer.iso
+koictl storage delete --stored koid-0123456789ab-disk.img
 ```
 
 `-t NAME` picks the target instead of `KOI_TARGET`; `--socket` (or
@@ -167,7 +168,7 @@ the details.
 | `storage.eject` | disconnect it |
 | `storage.status` | what is being presented |
 | `storage.list` | the images the KVM has stored |
-| `storage.delete` | delete the KVM's stored copy of an image |
+| `storage.delete` | delete the KVM's stored copy of an image, or any image it has stored |
 | `kvm.reset` | reset the KVM device itself, not the target |
 
 A command the target's KVM cannot do is refused as unsupported before the
