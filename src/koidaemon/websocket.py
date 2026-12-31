@@ -53,6 +53,10 @@ class WebSocketError(Exception):
         self.status = status
 
 
+class WebSocketTimeout(WebSocketError):
+    """The server sent nothing in the time given; the connection is still open."""
+
+
 def accept_key(key: str) -> str:
     """The Sec-WebSocket-Accept a server must answer key with."""
     digest = hashlib.sha1(key.encode() + ACCEPT_GUID).digest()
@@ -246,7 +250,7 @@ class WebSocket:
         try:
             message = self._messages.get(timeout=timeout)
         except queue.Empty:
-            raise WebSocketError("the server sent nothing for %g seconds" % timeout) from None
+            raise WebSocketTimeout("the server sent nothing for %g seconds" % timeout) from None
         if message is None:
             # Leave the marker for anyone else waiting.
             self._messages.put(None)
