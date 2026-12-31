@@ -126,6 +126,7 @@ COMMANDS = {command.name: command for command in (
     )),
     Command("storage.eject", "disconnect the emulated USB drive", ANY_STORAGE),
     Command("storage.status", "what the emulated USB drive is presenting", ANY_STORAGE),
+    Command("storage.list", "the disk images the KVM has stored", ANY_STORAGE),
     Command("storage.delete", "delete the KVM's stored copy of a disk image", ANY_STORAGE, (
         Argument("image", str, "absolute path of the image, readable by koid"),
         Argument("upload", dict, "the image's name, size and sha256, for a client that "

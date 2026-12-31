@@ -207,6 +207,13 @@ class Backend:
     def storage_status(self) -> dict:
         raise Unsupported("%s cannot emulate USB storage" % self.name)
 
+    def storage_list(self) -> list[dict]:
+        """The images the KVM has stored, whoever put them there, each as
+        {"name": what the KVM calls it, "size": in bytes, "partial":
+        whether its upload stopped part way or is still going, "inserted":
+        whether it is presented now}."""
+        raise Unsupported("%s cannot list stored images" % self.name)
+
     def storage_delete(self, image: DiskImage) -> dict:
         """Delete the KVM's stored copy of an image, and any upload of it
         that stopped part way, ejecting it first if it is presented.

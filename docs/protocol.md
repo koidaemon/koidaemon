@@ -281,6 +281,21 @@ Needs `storage.stick` or `storage.cdrom`:
 {"inserted": true, "image": "koid-0123456789ab-installer.iso", "mode": "cdrom", "writable": false}
 ```
 
+### storage.list
+
+Needs `storage.stick` or `storage.cdrom`. Lists the images the KVM has
+stored, those koid uploaded and any others:
+
+```json
+{"images": [{"name": "koid-0123456789ab-installer.iso", "size": 734003200, "partial": false, "inserted": true}]}
+```
+
+`name` is what the KVM calls the image, as in `storage.status`, and
+`size` is in bytes. `partial` is true for an image whose upload stopped
+part way or is still going; its `size` is then what has arrived so far.
+`inserted` is true for the image being presented to the target. A backend
+that cannot list images refuses it as `unsupported`.
+
 ### storage.delete
 
 Needs `storage.stick` or `storage.cdrom`.

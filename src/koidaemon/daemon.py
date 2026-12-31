@@ -334,6 +334,8 @@ class Daemon:
             backend.storage_eject()
         elif name == "storage.status":
             return backend.storage_status()
+        elif name == "storage.list":
+            return {"images": backend.storage_list()}
         elif name == "storage.delete":
             return backend.storage_delete(_described_image(args))
         elif name == "kvm.reset":

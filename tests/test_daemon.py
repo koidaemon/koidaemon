@@ -73,6 +73,13 @@ def test_commands_reach_the_backend(daemon, backend, command, args, call):
     assert backend.calls == [call]
 
 
+def test_storage_list(daemon, backend):
+    assert daemon.handle(request("storage.list")) == {"ok": True, "result": {"images": []}}
+    backend.stored = [{"name": "a.iso", "size": 600, "partial": False, "inserted": True}]
+    reply = daemon.handle(request("storage.list"))
+    assert reply == {"ok": True, "result": {"images": backend.stored}}
+
+
 def test_storage_delete_by_path(daemon, backend):
     reply = daemon.handle(request("storage.delete", image="/images/disk.img"))
     assert reply == {"ok": True, "result": {"deleted": True}}

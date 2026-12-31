@@ -55,6 +55,8 @@ class RecordingBackend(Backend):
         # much to read at a time.
         self.has_image = False
         self.read_size = 4096
+        # What storage_list answers.
+        self.stored: list[dict] = []
 
     @property
     def resource(self) -> str:
@@ -127,6 +129,10 @@ class RecordingBackend(Backend):
 
     def storage_eject(self):
         self._record("storage_eject")
+
+    def storage_list(self):
+        self._record("storage_list")
+        return self.stored
 
     def storage_delete(self, image):
         if isinstance(image, LocalImage):

@@ -19,7 +19,7 @@ def test_defaults_are_filled_in():
 
 
 def test_commands_without_arguments():
-    for name in ("status", "storage.eject", "storage.status"):
+    for name in ("status", "storage.eject", "storage.status", "storage.list"):
         assert commands.validate(name, None) == {}
 
 

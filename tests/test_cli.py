@@ -115,6 +115,12 @@ def test_storage_delete_describes_a_pushed_file(socket_path, backend, monkeypatc
     assert backend.calls == [("storage_delete", ("described", "disk.img", 6000, digest))]
 
 
+def test_storage_list(socket_path, backend, capsys):
+    backend.stored = [{"name": "a.iso", "size": 600, "partial": False, "inserted": True}]
+    assert koictl(socket_path, "storage", "list") == 0
+    assert json.loads(capsys.readouterr().out) == {"images": backend.stored}
+
+
 def test_push_file_that_is_missing(socket_path, backend, tmp_path, capsys):
     assert koictl(socket_path, "storage", "insert", "--push-file",
                   str(tmp_path / "missing.img")) == cli.EXIT_FAILED

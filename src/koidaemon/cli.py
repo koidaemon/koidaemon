@@ -144,6 +144,7 @@ def _koictl_parser() -> argparse.ArgumentParser:
                "  koictl -t board-a snapshot screen.jpg\n"
                "  koictl -t board-a storage insert --cdrom installer.iso\n"
                "  koictl -t board-a storage insert --push-file disk.img\n"
+               "  koictl -t board-a storage list\n"
                "  koictl -t board-a storage delete disk.img",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-t", "--target", default=os.environ.get("KOI_TARGET"),
@@ -212,6 +213,7 @@ def _koictl_parser() -> argparse.ArgumentParser:
                              "this machine's files (by default koid opens the file itself)")
     storage_actions.add_parser("eject", help="disconnect the drive")
     storage_actions.add_parser("status", help="what the drive is presenting")
+    storage_actions.add_parser("list", help="the disk images the KVM has stored")
     delete = storage_actions.add_parser(
         "delete", help="delete the KVM's stored copy of a disk image")
     delete.add_argument("image", type=pathlib.Path)
